@@ -48,7 +48,7 @@
 | **4번** | `colab_screener.ipynb` | 무료 `DART` | 매년 4~5월 코스피·코스닥 전 종목 스크리닝, 보유주 검진, 신규 매수 배분 가이드 *(개인 시트/보유는 Colab 로컬/Drive 비공개 연동)* | **A4 PDF** + HTML + CSV | 연 1회 (4~5월 사업보고서 확정 후) |
 | **5번** | `colab_qualitative_ai_monitor.ipynb` | 무료 `DART` (+선택 `GEMINI`) | OpenDART 공시 원문 + Drive IR PDF 수집 → 신호 ⑤(배당 삭감 사유) · ⑥(주주환원 정책 변화) · ⑦(자본배분·유증·CB 리스크) 정성 감사 *(Gemini HTTP 402 시 자동 우회 + 원문 번들 `.md`/`.json.gz` Drive 저장)* | **A4 PDF** + HTML + 원문 번들(`qualitative_raw_bundle_latest.md`) (`MyDrive/Colab Notebooks/qualitative_monitor/reports/`) | 분기 1회 · 텔레그램에 대형 공시 떴을 때만 |
 
-#### 2) 전략 검증 & 백테스트 연구실 7종 (알고리즘 설계·검증 완료)
+#### 2) 전략 검증 & 백테스트 연구실 8종 (알고리즘 설계·검증 완료)
 
 | 노트북 | API 키 | 역할 및 검증 완료 내용 |
 |---|---|---|
@@ -59,6 +59,7 @@
 | `colab_blind_oos_lab.ipynb` | 불필요 | 진성 블라인드 OOS 검증실 (2017~2022 탐색 동결 → 2022~2026 봉인 구간 단독 채점 · 사후편향 측정) |
 | `colab_kr_20y_krx_10y_rolling.ipynb` | 무료 `KRX_ID/PW` | 한국 21년(2005~2026) KRX 생존편향 0% · 10년 단위 블라인드 롤링 검증 (12개 창 · 15%캡 · 21년 IC · 1,000회 MC · 6p PDF) |
 | `colab_kr_20y_krx_blind_stress.ipynb` | 불필요 (Drive 캐시) | 한국 21년 KRX 4대 심화 검증실 (10년학습→11.6년 봉인 OOS · 매도규칙 5종 · 21년 적립식 DCA · 대박주 TOP3 제거/종목수/진입월 · 5p PDF) |
+| `colab_kr_us_abc_21y_backtest.ipynb` | 불필요 (Drive 캐시) | 한국+미국 A+B+C 21년 통합 실측 백테스트 (50/20/30 · 40/15/45 · 리밸런싱 보너스 · 4대 위기 달러 에어백 · 21년 적립식 · 5p PDF) |
 
 ---
 
