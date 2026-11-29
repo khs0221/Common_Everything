@@ -57,6 +57,7 @@
 | `colab_pit_builder.ipynb` | 무료 `DART` | 코스피·코스닥 전 보통주(~2,300개사) 풀 유니버스 PIT DB 빌더 (Drive 이어받기 지원) |
 | `colab_final_portfolio_backtest.ipynb` | 불필요 | 버그 4종 보정 + 진성 주주환원 + 상대 70% 변동성 게이트 + 금융 ≤50% + A+B+C 적립식 통합 백테스트 |
 | `colab_blind_oos_lab.ipynb` | 불필요 | 진성 블라인드 OOS 검증실 (2017~2022 탐색 동결 → 2022~2026 봉인 구간 단독 채점 · 사후편향 측정) |
+| `colab_kr_20y_krx_10y_rolling.ipynb` | 무료 `KRX_ID/PW` | 한국 21년(2005~2026) KRX 생존편향 0% · 10년 단위 블라인드 롤링 검증 (12개 창 · 2008 금융위기 포함 · 상폐 전수 감사 · 5p PDF) |
 
 ---
 
