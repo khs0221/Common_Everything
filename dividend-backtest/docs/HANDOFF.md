@@ -115,3 +115,15 @@
 4. **시각·단위 검증 원칙:** PDF 리포트나 차트를 수정할 때는 WeasyPrint 렌더링 페이지 수와 레이아웃을 검수하고, 스크리너 기업행위 로직 수정 시 `python3 -m unittest discover -s tests -p 'test_monthly_screener_*.py' -v`로 회귀를 검증하세요.
 5. **Google Drive CLI 참고:** `gdrive mutate update <FILE_ID> <LOCAL_PATH> --mime-type "application/vnd.google.colaboratory"` (노트북 갱신 시 MIME 타입 지정 필수, `_삭제해도됨_구버전백업/`으로 이동된 구 ID를 건드리지 않도록 반드시 `gdrive readonly ls`로 활성 ID 확인 후 갱신).
 
+---
+
+## 2026-11-30 동기화 패치 내역 (02 · 04 · 06 · 07 · 10번 통합)
+
+* **신규 노트북 추가 (`notebooks/colab_kr_smallcap_liquidity_ab.ipynb`)**: 21.6년 KRX 소형주(시총 3,000억 vs 1,000억) · 유동성 5시나리오 A/B 검증 및 최종 실전정합(ERP+5%p · 금융 35% 상한 · 그레이엄 27 · 시총 1,000억/유동성 10억↑ 우선 정렬) 검증 추가.
+  * 실전정합(통합 금융분류 반영): 21Y 15%캡 **`8.08억` (`+10.14%`, MDD `-48.7%`, 샤프 `0.32`)** · 연리밸 **`+10.38%`** · 11.6Y OOS **`+7.58%`**
+  * 벤치마크 KOSPI TR (06~08·10번 1/12 월별 복리식 100% 일치): 21Y **`6.68억` (`+9.17%`, MDD `-49.7%`)** · OOS **`+9.40%`**
+* **04번 (`colab_screener.ipynb`)**: `MIN_MCAP_EOK = 1000` · `REL_VOL_USE_LIQ_POOL = True` · 순수 CSS 모바일 HTML 생성기 통합, `HOLD_OPT_BY_COMMON.get(d["ticker"], {})` 복구, `mobile_html_str` Self-Check 복구, `eps_prev` 보정 단위 일치, `tp/canc/acq` `None` 합산 방어, 45일 정정공시 예외 경고 로깅, 금융분류 회귀 Assert 7종목 추가.
+* **금융업 분류 기준 통일 (`04` · `06` · `07` · `10`번)**: 4개 노트북에 동일한 정규식(`해상|손해` 포함, `생명(?!과학|공학|자원)`, `KB금융`, `금융지주`, `금융리스`) 적용 — KRX 1,244종목 대조 기준 불일치 15건 → **0건**.
+* **02번 (`colab_portfolio_stress_test.ipynb`)**: 표 01 동적 헤더 바인딩(`P1-4`) 및 드리프트 방지 Self-Check 추가.
+* **07번 (`colab_kr_20y_krx_blind_stress.ipynb`)**: 과열 익절 Leave-3-Out / 11.6Y OOS 분해 검증(`P0-2`) 및 리포트 하드코딩 제거.
+* **CI 재발 방지**: `dividend-backtest/tools/check_notebooks.py` (`pyflakes` + 개인정보 정규식 스캔) 및 `.github/workflows/dividend-backtest-lint.yml` 추가.
