@@ -1,21 +1,21 @@
 # 배당성장주 시스템 종합 정리 & 다음 세션 인수인계 (`HANDOFF.md`)
 
-> **최종 업데이트:** 2026-11-29 (KST)  
-> **기본 브랜치 / PR:** `Common_Everything` → `copilot/ai-coding-curriculum` (**PR #10~#15 MERGED**)  
+> **최종 업데이트:** 2026-11-30 (KST)  
+> **기본 브랜치 / PR:** `Common_Everything` → `copilot/ai-coding-curriculum` (**PR #10~#17 MERGED**)  
 > **보안 원칙:** 본 문서는 공개 저장소용 인수인계 문서입니다. 개인 계좌 금액·보유 수량·명의·시트 ID·API 키는 일절 기록하지 않습니다.
 
 ---
 
 ## 1. 한눈에 보는 완료 현황 (배당성장주 검토·운용 체계 완성도)
 
-현재 배당성장주 투자에 필요한 **① 자동 모니터링·정기 판정**, **② 21년 KRX 기준선 통일 백테스트·과적합 검증**, **③ 실전 의사결정 5종 리포트(스크리닝·정성감사·우선주·현금흐름/절세·스트레스 테스트)**가 구축 및 2026-11-29 전수 정합성 감사 반영까지 완료되었습니다.
+현재 배당성장주 투자에 필요한 **① 자동 모니터링·정기 판정**, **② 21년 KRX 기준선 통일 백테스트·과적합 검증**, **③ 실전 의사결정 5종 리포트(스크리닝·정성감사·우선주·현금흐름/절세·스트레스 테스트)**가 구축되었으며, 2026-11-29~30 전수 정합성 감사 · 잔존 3건 보완 · 3층 액면분할/무상증자 보정까지 완료되었습니다.
 
 | 영역 | 담당 저장소 | 실행 방식 | 상태 |
 |---|---|---|---|
 | **일상 공시 감시 · 실적 리포트 · 정기 판정 · 리밸런싱** | 비공개 운영 트래커 (`dividnd-stock-tracker`) | GitHub Actions + `cron-job.org` **완전 자동** (텔레그램 + Google 시트) | ✅ 구축 완료 *(월 2,000분 한도 리셋 확인 필요)* |
-| **월간 전 종목 스크리너 (11p PDF)** | 비공개 운영 트래커 (`monthly-screener.yml`) | 매월 1일 10:00 KST **자동** (텔레그램 PDF) | ✅ 감사 패치 PR #144 검토 대기 |
-| **전략 백테스트 · 블라인드 OOS · PIT DB 연구실** | `Common_Everything/dividend-backtest` | Google Colab 수동 실행 (연구·검증용) | ✅ 9개 노트북 완료 (`06~09` 100% 기준선 통일) |
-| **실전 의사결정 보조 리포트 5종 (A4 PDF)** | `Common_Everything/dividend-backtest` | Google Colab 수동 실행 → Drive 자동 저장 | ✅ 5개 노트북 감사 패치·실행 검증 완료 |
+| **월간 전 종목 스크리너 (11p PDF)** | 비공개 운영 트래커 (`monthly-screener.yml`) | 매월 1일 10:00 KST **자동** (텔레그램 PDF) | ✅ **PR #144 · PR #145 머지 완료** *(감사 패치 + 3층 분할·무상 보정 + 단위시험)* |
+| **전략 백테스트 · 블라인드 OOS · PIT DB 연구실** | `Common_Everything/dividend-backtest` | Google Colab 수동 실행 (연구·검증용) | ✅ 9개 노트북 완료 (`06~09` 100% 기준선 통일 · 1개월 시차 무상증자 복원) |
+| **실전 의사결정 보조 리포트 5종 (A4 PDF)** | `Common_Everything/dividend-backtest` | Google Colab 수동 실행 → Drive 자동 저장 | ✅ 5개 노트북 감사 패치·3층 기업행위 보정·실행 검증 완료 |
 
 ---
 
@@ -48,7 +48,7 @@
 | **04** | `colab_screener.ipynb` | 무료 `DART` | 매년 4~5월 전 종목 스크리닝(그레이엄 27 · 상대 70% 저변동 · PBR 결측 차단 · 알파 배당 중복제거 · `05번` 정성주의 배지 자동연동), C층 절세계좌(연저펀·IRP·ISA) ETF 재배치 가이드 | **A4 PDF** + HTML + CSV (`MyDrive/Colab Notebooks/dividend_screener/reports/`) | 연 1회 (4~5월 사업보고서 확정 후) |
 | **05** | `colab_qualitative_ai_monitor.ipynb` | 무료 `DART` (+선택 `GEMINI`) | OpenDART 공시 원문 + Drive IR PDF → 신호 ⑤·⑥·⑦ 정성 감사 + `qualitative_summary_latest.csv` 자동 내보내기(`04번` 연동) *(HTTP 402 시 원문 번들 자동 저장)* | **A4 PDF** + HTML + CSV + 원문 번들 (`MyDrive/Colab Notebooks/dividend_qualitative/reports/`) | 분기 1회 · 대형 공시 시 |
 
-#### 2) 전략 검증 & 백테스트 연구실 9종 (2026-11-29 기준선 100% 통일)
+#### 2) 전략 검증 & 백테스트 연구실 9종 (2026-11-30 기준선 100% 통일)
 
 | 노트북 | API 키 | 역할 및 검증 내용 |
 |---|---|---|
@@ -64,7 +64,7 @@
 
 ---
 
-## 3. 3대 백테스트 표본 간 성과 차이 & 객관적 한계 (2026-11-29 통일 기준)
+## 3. 3대 백테스트 표본 간 성과 차이 & 객관적 한계 (2026-11-30 통일 기준)
 
 동일 전략이라도 **유니버스(생존편향 여부)·검증 기간·종목 수·15% 캡 여부**에 따라 성과가 크게 달라집니다. 과도한 낙관을 배제하고 아래 객관적 수치를 기준으로 의사결정합니다.
 
@@ -94,11 +94,14 @@
 
 ## 5. 다음 세션 / 사용자 후속 체크리스트 (할 일)
 
-- [x] **1. `Common_Everything` PR #10~#15 머지 & Colab 배지 정리:** 기본 브랜치(`copilot/ai-coding-curriculum`) 기준 모든 노트북(`01~09`) 및 문서 최신화 완료.
-- [ ] **2. 비공개 트래커(`dividnd-stock-tracker`) PR #144 검토·머지 & GitHub Actions 복구 확인:**
-  - `fix/screener-audit-patches` (PR #144)에 `04번` 감사 버그 패치·`D3`·`D4`가 반영되어 있으며, 사용자 검토 후 `main` 머지 대기 중입니다.
-  - GitHub `Settings → Billing and plans → Plans and usage`에서 Actions 무료 2,000분 리셋일을 확인하고, 리셋 후 **매월 1일 `전체 판정` · `monthly-screener` 텔레그램 수신** 정상 동작을 확인하세요.
-- [ ] **3. (선택) 평상시 운영 루틴 유지:**
+- [x] **1. `Common_Everything` PR #10~#17 머지 완료:** 기본 브랜치(`copilot/ai-coding-curriculum`) 기준 `01~09번` 감사 패치 · 잔존 3건 보완(`P1-2` `call_years` · `P0-1` `06` 헤더 · `P1-4` `05` Gemini 404 자동탐색) · 3층 액면분할/무상증자 보정 · `06~09` 1개월 시차 무상증자 복원 반영 완료.
+- [x] **2. 비공개 트래커(`dividnd-stock-tracker`) PR #144 · PR #145 머지 완료:** `monthly_screener/run_screener.py` 감사 패치·`D3`·`D4`·3층 기업행위 보정 및 오프라인 단위시험(`tests/test_monthly_screener_corp_actions.py`, 4/4 PASS) `main` 머지 완료.
+- [ ] **3. [우선] Drive 실행본(모바일 HTML 셀 추가본) ↔ GitHub `PR #17` 단일 통합:**
+  - 별도 작업으로 Google Drive 실행 폴더 노트북(`01~09`)에 모바일 앱형 인터랙티브 HTML 생성 셀이 추가되면서, Drive 활성본(`04`, `06~09`)에는 `PR #17` 핵심 셀이 아직 병합되지 않았고 GitHub에는 모바일 HTML 셀이 미반영된 양방향 분기 상태임.
+  - 다음 세션에서 GitHub 최신 핵심 셀(`PR #17`) + 모바일 HTML 마지막 셀을 단일 통합한 뒤 Drive 활성 ID로 업데이트 권장 *(세부 Drive 파일 ID는 비공개 Drive `HANDOFF_dividend_system_2026-11-30.md` 참조)*.
+- [ ] **4. `dividnd-stock-tracker` GitHub Actions 월 2,000분 한도 리셋 확인:**
+  - GitHub `Settings → Billing and plans → Plans and usage`에서 리셋일을 확인하고, 리셋 후 **매월 1일 `전체 판정`(09:15 KST) · `monthly-screener`(10:00 KST) 텔레그램 수신** 정상 동작을 확인하세요.
+- [ ] **5. (선택) 평상시 운영 루틴 유지:**
   - 매일·매주·매월 자동 알림은 기존 비공개 트래커 텔레그램으로 수신.
   - 반기/분기/연간 점검 시에만 `01~05번` Colab을 선택 실행하고, `06~09번`은 연 1회(4~5월 KRX 갱신) 또는 전략 규칙 변경 시에만 실행.
 
@@ -107,7 +110,8 @@
 ## 6. 다음 에이전트 세션을 위한 작업 수칙
 
 1. **저장소 경계 엄수:** `khs0221/dividnd-stock-tracker`는 사용자의 명시적 승인 없이 절대 수정·푸시하지 마세요 (승인된 경우에도 PR 경유, `main` 직접 푸시 금지).
-2. **공개 저장소 프라이버시 엄수:** `khs0221/Common_Everything`은 **Public** 저장소입니다. 개인 계좌 평가액, 보유 수량, 가족 명의, 비공개 Google 시트 ID, 개인 맞춤 PDF는 절대 커밋하지 말고 비공개 Google Drive 또는 로컬 `/tmp`에서만 다루세요.
-3. **시각 검증 원칙:** PDF 리포트나 차트를 수정할 때는 반드시 WeasyPrint로 렌더링한 PDF 페이지 수와 레이아웃을 검수 후 완료 보고하세요.
-4. **Google Drive CLI 참고:** `gdrive mutate update <FILE_ID> <LOCAL_PATH> --mime-type "application/vnd.google.colaboratory"` (노트북 갱신 시 MIME 타입 지정), `gdrive mutate upload <LOCAL_PATH> --parent <FOLDER_ID>`.
+2. **공개 저장소 프라이버시 엄수:** `khs0221/Common_Everything`은 **Public** 저장소입니다. 개인 계좌 평가액, 보유 수량, 가족 명의, 비공개 Google 시트 ID, 개인 맞춤 PDF, 개인 Drive 파일 ID는 절대 커밋하지 말고 비공개 Google Drive 또는 로컬 `/tmp`에서만 다루세요.
+3. **비공개 마스터 인수인계서 먼저 확인:** Google Drive 접근이 가능한 세션이라면 `Colab Notebooks/HANDOFF_dividend_system_2026-11-30.md`(최신 날짜본)를 최우선으로 읽어 활성 Drive 파일 ID와 개인 계좌 컨텍스트를 확보하세요.
+4. **시각·단위 검증 원칙:** PDF 리포트나 차트를 수정할 때는 WeasyPrint 렌더링 페이지 수와 레이아웃을 검수하고, 스크리너 기업행위 로직 수정 시 `python3 -m unittest discover -s tests -p 'test_monthly_screener_*.py' -v`로 회귀를 검증하세요.
+5. **Google Drive CLI 참고:** `gdrive mutate update <FILE_ID> <LOCAL_PATH> --mime-type "application/vnd.google.colaboratory"` (노트북 갱신 시 MIME 타입 지정 필수, `_삭제해도됨_구버전백업/`으로 이동된 구 ID를 건드리지 않도록 반드시 `gdrive readonly ls`로 활성 ID 확인 후 갱신).
 
