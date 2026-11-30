@@ -1,0 +1,25 @@
+name: dividend-backtest-lint
+
+on:
+  pull_request:
+    paths:
+      - "dividend-backtest/**"
+      - ".github/workflows/dividend-backtest-lint.yml"
+  push:
+    branches:
+      - copilot/ai-coding-curriculum
+    paths:
+      - "dividend-backtest/**"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pyflakes
+        run: pip install pyflakes
+      - name: Run notebook pyflakes & PII check
+        run: python dividend-backtest/tools/check_notebooks.py
