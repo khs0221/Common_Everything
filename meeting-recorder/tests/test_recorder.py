@@ -361,3 +361,75 @@ def test_stop_while_paused_excludes_paused_duration(tmp_path):
     assert not rec.paused and not rec.running
     assert res.seconds < 0.9, res.seconds
 
+
+def test_record_without_mic_skips_mic_device_and_file(tmp_path):
+    """마이크 미사용(use_mic=False)으로 녹음하면 마이크 장치를 열지 않고 스피커만 저장합니다."""
+    def fail_mic():
+        raise AssertionError("마이크 미사용 시 마이크 장치를 열면 안 됩니다")
+
+    backend = FakeBackend(mic=fail_mic, loop=lambda: FakeSource(SR, tone(660, 0.2, SR)))
+    rec = Recorder(backend)
+    folder = rec.start(tmp_path, None, None, use_mic=False)
+    assert not rec.mic_enabled and not rec.has_mic_track()
+    time.sleep(0.7)
+    res = rec.stop()
+    assert res.mic_path is None
+    assert not (folder / "마이크_나.wav").exists()
+    assert res.loop_path.is_file() and sf.info(str(res.loop_path)).frames >= int(0.5 * SR)
+    info = json.loads((folder / INFO_FILE).read_text(encoding="utf-8"))
+    assert info["files"]["mic"] is None and info["mic_enabled"] is False
+
+
+def test_mic_mute_unmute_during_recording_writes_silence_and_keeps_alignment(tmp_path):
+    """녹음 중 마이크를 끄면 해당 구간은 무음으로 기록되고, 다시 켜면 바로 이어지며 길이가 맞습니다."""
+    rec = Recorder(FakeBackend(mic=lambda: FakeSource(SR, tone(440, 0.4, SR)),
+                               loop=lambda: FakeSource(SR, tone(660, 0.2, SR))))
+    rec.start(tmp_path, None, None, use_mic=True)
+    time.sleep(0.5)
+    rec.set_mic_enabled(False)
+    assert not rec.mic_enabled
+    time.sleep(0.8)
+    rec.set_mic_enabled(True)
+    assert rec.mic_enabled
+    time.sleep(0.5)
+    res = rec.stop()
+    assert res.mic_path is not None and res.mic_path.is_file()
+    x_mic, _ = sf.read(str(res.mic_path), dtype="float32")
+    x_loop, _ = sf.read(str(res.loop_path), dtype="float32")
+    assert abs(len(x_mic) - len(x_loop)) <= 2
+    assert np.abs(x_mic[int(0.1 * SR):int(0.35 * SR)]).max() > 0.1
+    assert np.abs(x_mic[int(0.7 * SR):int(1.1 * SR)]).max() < 1e-4
+    assert np.abs(x_mic[int(1.45 * SR):int(1.65 * SR)]).max() > 0.1
+
+
+def test_mic_enabled_mid_recording_opens_and_aligns_with_loop(tmp_path):
+    """마이크 미사용으로 시작했다가 녹음 중간에 마이크를 켜면 앞 구간을 무음으로 채워 시간축을 맞춥니다."""
+    base = time.monotonic()
+    click = base + 1.3
+    mic_h, loop_h = [None], [None]
+
+    def mk_mic():
+        mic_h[0] = FakeSource(SR, _clicky(mic_h, [click]))
+        return mic_h[0]
+
+    def mk_loop():
+        loop_h[0] = FakeSource(SR, _clicky(loop_h, [click]))
+        return loop_h[0]
+
+    rec = Recorder(FakeBackend(mic=mk_mic, loop=mk_loop))
+    rec.start(tmp_path, None, None, use_mic=False)
+    time.sleep(0.6)
+    rec.set_mic_enabled(True)
+    assert rec.mic_enabled and rec.has_mic_track()
+    time.sleep(1.2)
+    res = rec.stop()
+    assert res.mic_path is not None and res.mic_path.is_file()
+    c_mic, len_mic = _first_click(res.mic_path)
+    c_loop, len_loop = _first_click(res.loop_path)
+    assert c_mic is not None and c_loop is not None
+    assert abs(c_mic - c_loop) < 0.15, (c_mic, c_loop)
+    assert abs(len_mic - len_loop) < 1e-3
+    x_mic, _ = sf.read(str(res.mic_path), dtype="float32")
+    assert np.abs(x_mic[:int(0.45 * SR)]).max() < 1e-4
+
+

@@ -262,3 +262,58 @@ def test_gui_pause_resume_meeting_terms_mic_cut_without_diarization(tmp_path, mo
         if app.recorder is not None and app.recorder.running:
             app.recorder.stop()
 
+
+def test_gui_mic_toggle_before_and_during_recording(tmp_path, monkeypatch, tk_window):
+    """녹음 전·중 마이크 사용/미사용 스위칭, 설정 저장, 중간 연결 및 무음 전환."""
+    from mrec.devices import FakeBackend
+
+    app = _app(tk_window, tmp_path, monkeypatch, FakeBackend)
+    try:
+        # 기본값: 마이크 사용
+        assert app.use_mic_var.get() is True
+        assert str(app.mic_cb["state"]) == "readonly"
+        assert app.mic_toggle_btn.cget("text") == "마이크 끄기"
+
+        # 녹음 전 끄기 → 콤보 비활성화, 버튼 '마이크 켜기', 설정 저장
+        app.toggle_mic()
+        assert app.use_mic_var.get() is False
+        assert str(app.mic_cb["state"]) == "disabled"
+        assert app.mic_toggle_btn.cget("text") == "마이크 켜기"
+        assert "꺼짐" in app.mic_label_var.get()
+        assert app.settings["use_mic"] is False
+
+        # 마이크 꺼짐 상태로 녹음 시작 → 마이크 트랙 없음
+        app.start_recording()
+        assert app.recorder is not None and app.recorder.running
+        assert not app.recorder.has_mic_track()
+        assert "마이크 꺼짐" in app.status.get()
+        time.sleep(0.3)
+
+        # 녹음 중 마이크 켜기 → 동적으로 마이크 트랙 연결
+        app.toggle_mic()
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 5.0 and not app.recorder.has_mic_track():
+            tk_window.update()
+            time.sleep(0.05)
+        tk_window.update()
+        assert app.recorder.has_mic_track() and app.recorder.mic_enabled
+        assert app.mic_toggle_btn.cget("text") == "마이크 끄기"
+        time.sleep(0.3)
+
+        # 녹음 중 다시 마이크 끄기 → 무음 전환
+        app.toggle_mic()
+        assert not app.recorder.mic_enabled
+        assert app.mic_bar["value"] == 0
+        assert app.mic_toggle_btn.cget("text") == "마이크 켜기"
+
+        app.stop_recording()
+        # 꺼짐 상태로 끝났으므로 mic_cb 는 계속 disabled 유지
+        assert str(app.mic_cb["state"]) == "disabled"
+        folders = list((tmp_path / "out").iterdir())
+        assert len(folders) == 1
+        assert (folders[0] / "마이크_나.wav").is_file() and (folders[0] / "스피커_상대방.wav").is_file()
+    finally:
+        if app.recorder is not None and app.recorder.running:
+            app.recorder.stop()
+
+
