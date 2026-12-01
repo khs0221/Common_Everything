@@ -1,7 +1,6 @@
 """녹음 파일 → 기록.md / Copilot용.txt 처리 순서.
 
-메모리를 아끼려고 화자 분리(스피커 트랙 전체를 메모리에 올림)를 먼저 끝내고 비운 뒤,
-whisper 모델을 올려 말소리 창 단위로 글로 옮깁니다.
+마이크(나)와 스피커(상대방) 두 트랙을 각각 말소리 구간 단위로 글로 옮긴 뒤 시각순으로 합칩니다.
 """
 from __future__ import annotations
 
@@ -20,8 +19,8 @@ from .recorder import INFO_FILE, LOOP_FILE, MIC_FILE
 log = logging.getLogger("mrec")
 
 # 단계별 진행률 비중(합 1.0)
-STEPS = [("준비", 0.02), ("말소리 찾기", 0.04), ("발언자 구분", 0.10), ("언어 판별", 0.04), ("모델 읽기", 0.02),
-         ("나(마이크) 글로 옮기기", 0.33), ("상대방(스피커) 글로 옮기기", 0.43), ("결과 쓰기", 0.02)]
+STEPS = [("준비", 0.02), ("말소리 찾기", 0.05), ("언어 판별", 0.05), ("모델 읽기", 0.02),
+         ("나(마이크) 글로 옮기기", 0.37), ("상대방(스피커) 글로 옮기기", 0.47), ("결과 쓰기", 0.02)]
 LID_MODEL = "small"  # 발언 단위 언어 판별 전용(R6 수정 1회차: base 는 짧은 영어를 한국어로 판별하는 경우가 있어 small 유지)
 # 확신 낮은 단어 (?) 표시: 측정에서 표시 정확도(정밀도) 0.5 이하·틀린 단어 중 표시 비율 0.12~0.32 로 쓸모가
 # 작아 기본으로 끕니다(화면에도 두지 않음). 기능은 남겨 두어 처리결과.json 의 marked 로 다시 쓸 수 있습니다.
@@ -36,7 +35,6 @@ class Job:
     mic: Path | None                # 마이크 트랙(없으면 None: 파일 하나 처리)
     loop: Path | None               # 스피커 트랙(또는 처리할 파일 하나)
     language: str | None = None     # None=자동, 'en', 'ko'
-    num_speakers: int | None = None  # 스피커 쪽 참석자 수(None=자동)
     beam_size: int = 1
     meta: dict = field(default_factory=dict)
     model: str = "turbo"            # 글로 옮기는 모델: large-v3-turbo(int8 저장)
@@ -62,7 +60,7 @@ class JobResult:
 
 def done_summary(res: JobResult) -> str:
     """처리 결과 요약(화면). 소리가 거의 없는 창에서 뺀 글이 있으면 건수를 함께 보입니다(감사 R6 G2)."""
-    text = f"끝났습니다. 발언 {res.utterances}개, 상대방 {len(res.speakers)}명으로 구분했습니다."
+    text = f"끝났습니다. 발언 {res.utterances}개를 기록했습니다."
     if res.dropped_text:
         text += f" 말소리 없는 구간의 글 {res.dropped_text}건 제외."
     return text
@@ -85,7 +83,7 @@ class _Progress:
             self.cb(name, min(1.0, self.base + w * max(0.0, min(1.0, frac))))
 
 
-def job_for_folder(folder: Path, language: str | None, num_speakers: int | None) -> Job:
+def job_for_folder(folder: Path, language: str | None = None) -> Job:
     """녹음 폴더(마이크_나.wav, 스피커_상대방.wav)를 다시 처리하는 작업."""
     mic, loop = folder / MIC_FILE, folder / LOOP_FILE
     meta = {}
@@ -97,7 +95,7 @@ def job_for_folder(folder: Path, language: str | None, num_speakers: int | None)
         except ValueError:
             pass
     return Job(folder, mic if mic.is_file() else None, loop if loop.is_file() else None,
-               language, num_speakers, meta=meta)
+               language, meta=meta)
 
 
 def _shift_seg(seg, offset: float):
@@ -110,7 +108,7 @@ def _shift_seg(seg, offset: float):
 
 
 def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool] | None = None) -> JobResult:
-    from . import diarize, vad
+    from . import vad
     from .transcribe import Transcriber
 
     if job.mic is None and job.loop is None:
@@ -151,7 +149,6 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
         asr_wav: dict[str, Path | None] = {"mic": mic16, "loop": loop16}
         asr_segs: dict[str, list[tuple[float, float]]] = {"mic": [], "loop": []}
         asr_offset: dict[str, float] = {"mic": 0.0, "loop": 0.0}
-        all_segs: dict[str, list[tuple[float, float]]] = {"mic": [], "loop": []}
 
         for idx_k, (key, wav16, min_db) in enumerate((("mic", mic16, job.mic_min_db), ("loop", loop16, None))):
             if not wav16:
@@ -170,33 +167,17 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                     asr_wav[key] = None
                     t_segs = []
                 asr_segs[key] = t_segs
-                all_segs[key] = list(tp.speech) + [(a + done_to, b + done_to) for a, b in t_segs]
             else:
                 segs = vad.speech_segments(wav16, lambda f, i=idx_k: pr.part(i * 0.5 + f * 0.5),
                                            cancel=cancel, min_db=min_db)
                 gains[key] = round(getattr(vad.speech_segments, "last_gain", 1.0), 2)
                 asr_segs[key] = segs
-                all_segs[key] = segs
 
         if any(g > 1.0 for g in gains.values()):
             log.info("말소리 찾기 음량 보정 배율: %s", gains)
         timings["vad"] = time.monotonic() - t
 
-        # 3) 발언자 구분(스피커 트랙). 1:1 회의(상대방 1명)는 화자 분리를 생략하고, 다자 회의는 말소리 구간만 패킹해 처리합니다.
-        pr.step(2)
-        t = time.monotonic()
-        turns = []
-        if loop16 and all_segs["loop"]:
-            if job.num_speakers == 1:
-                log.info("상대방 1명(1:1 회의): 화자 분리 생략")
-                pr.part(1.0)
-            else:
-                turns = diarize.diarize_file(loop16, job.num_speakers, progress=pr.part, cancel=cancel,
-                                             speech=all_segs["loop"])
-        gc.collect()
-        timings["diarize"] = time.monotonic() - t
-
-        # 4) 언어 판별(자동일 때) → 글로 옮기기. 두 모델을 동시에 메모리에 올리지 않습니다.
+        # 3) 언어 판별(자동일 때) → 글로 옮기기. 두 모델을 동시에 메모리에 올리지 않습니다.
         mic_out = list(pre_tracks["mic"].segments) if ("mic" in pre_tracks and pre_tracks["mic"].done_up_to > 0) else []
         loop_out = list(pre_tracks["loop"].segments) if ("loop" in pre_tracks and pre_tracks["loop"].done_up_to > 0) else []
         dropped: dict = {
@@ -211,7 +192,7 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
             lid_name = job.lid_model or job.model
             runs = {"mic": None, "loop": None}
             unsure = {"mic": None, "loop": None}
-            pr.step(3)
+            pr.step(2)
             t = time.monotonic()
             tr = None
             if job.language is None:
@@ -229,7 +210,7 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                     del lid
                     gc.collect()
             timings["lid"] = time.monotonic() - t
-            pr.step(4)
+            pr.step(3)
             t = time.monotonic()
             hint = glossary.load_hints(extra_terms=job.extra_terms) if (job.hints or job.extra_terms) else {}
             if tr is None:
@@ -241,7 +222,7 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
             tr.guard = bool(job.guard)
             tr.recheck = bool(job.recheck_unsure)
             timings["load_asr"] = time.monotonic() - t
-            pr.step(5)
+            pr.step(4)
             t = time.monotonic()
             if asr_wav["mic"] and asr_segs["mic"]:
                 off = asr_offset["mic"]
@@ -252,7 +233,7 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                 dropped["mic"].extend(round(t0 + off, 1) for t0, _ in tr.dropped)
                 tr.dropped = []
             timings["asr_mic"] = time.monotonic() - t
-            pr.step(6)
+            pr.step(5)
             t = time.monotonic()
             if asr_wav["loop"] and asr_segs["loop"]:
                 off = asr_offset["loop"]
@@ -266,9 +247,9 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
             del tr
             gc.collect()
 
-        # 5) 합치기·쓰기
-        pr.step(7)
-        utts = merge.merge_tracks(merge.mic_utterances(mic_out), merge.assign_loop_segments(loop_out, turns))
+        # 4) 합치기·쓰기
+        pr.step(6)
+        utts = merge.merge_tracks(merge.mic_utterances(mic_out), merge.loop_utterances(loop_out))
         meta = dict(job.meta)
         meta.setdefault("started_at", None)
         if meta.get("seconds") is None:
@@ -297,18 +278,19 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
             meta["hints"] = {k: hint[k] for k in ("used", "dropped", "file", "read") if k in hint}
         names = {}
         if (job.folder / output.RESULT_JSON).is_file():
-            try:  # 다시 처리할 때 전에 정한 이름은 번호가 바뀔 수 있어 쓰지 않음('나' 이름만 유지)
+            try:
                 _, _, old = output.load_result_json(job.folder)
-                if old.get(merge.ME):
-                    names[merge.ME] = old[merge.ME]
+                for k in (merge.ME, merge.OTHER):
+                    if old.get(k):
+                        names[k] = old[k]
             except (ValueError, KeyError, OSError):
                 pass
         outs = output.write_outputs(job.folder, utts, meta, names)
         pr.part(1.0)
         timings["total"] = time.monotonic() - t_all
         # 기술 정보만 기록(회의 내용 없음)
-        log.info("처리 완료: 길이 %.0f초, 발언 %d개, 참석자 %d명, 소요 %.0f초",
-                 audio_seconds, len(utts), len(merge.speakers_in(utts)), timings["total"])
+        log.info("처리 완료: 길이 %.0f초, 발언 %d개, 소요 %.0f초",
+                 audio_seconds, len(utts), timings["total"])
         return JobResult(outs, len(utts), merge.speakers_in(utts), timings, audio_seconds, n_dropped)
     finally:
         for p in work.glob("*"):

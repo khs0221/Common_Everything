@@ -70,8 +70,8 @@ def test_transcribe_window_applies_guard_and_records_time_only(monkeypatch):
 def test_done_summary_shows_dropped_count():
     from mrec.pipeline import JobResult, done_summary
 
-    r = JobResult({}, 8, ["참석자1"], {}, 60.0)
-    assert done_summary(r) == "끝났습니다. 발언 8개, 상대방 1명으로 구분했습니다."
+    r = JobResult({}, 8, ["other"], {}, 60.0)
+    assert done_summary(r) == "끝났습니다. 발언 8개를 기록했습니다."
     r.dropped_text = 2
     assert done_summary(r).endswith("말소리 없는 구간의 글 2건 제외.")
 
@@ -173,11 +173,11 @@ def test_vad_min_db_and_background_noise_gain_guard(tmp_path):
     assert vad.filter_quiet_segments(w_mixed, [(0.0, 0.8), (1.0, 2.0)], -40.0) == [(1.0, 2.0)]
 
 
-def test_pipeline_skips_diarization_for_one_on_one(tmp_path, monkeypatch):
-    """1:1 회의(num_speakers=1)는 화자 분리를 생략하고 상대방 발언을 spk1 로 처리합니다."""
+def test_pipeline_labels_loop_as_other_and_includes_extra_terms(tmp_path, monkeypatch):
+    """스피커 트랙은 화자 분리 없이 '상대방'(other)으로 기록되고 이번 회의 용어가 포함됩니다."""
     import soundfile as sf
 
-    from mrec import diarize, pipeline, vad
+    from mrec import pipeline, vad
 
     folder = tmp_path / "meet"
     folder.mkdir()
@@ -188,11 +188,6 @@ def test_pipeline_skips_diarization_for_one_on_one(tmp_path, monkeypatch):
     (tmp_path / "g").mkdir()
     monkeypatch.setattr(vad, "speech_segments", lambda *a, **k: [(0.0, 1.5)])
 
-    def fail_diarize(*a, **k):
-        raise AssertionError("1:1 회의에서는 화자 분리를 호출하지 않아야 합니다")
-
-    monkeypatch.setattr(diarize, "diarize_file", fail_diarize)
-
     class FakeTr:
         def __init__(self, *a, **k):
             self.dropped = []
@@ -201,7 +196,8 @@ def test_pipeline_skips_diarization_for_one_on_one(tmp_path, monkeypatch):
             return [transcribe.Segment(0.0, 1.5, "Hello", "en", [transcribe.Word(0.0, 1.5, " Hello", 0.9)])]
 
     monkeypatch.setattr(transcribe, "Transcriber", FakeTr)
-    res = pipeline.run(pipeline.Job(folder, None, wav, language="en", num_speakers=1, extra_terms=["ProjAlpha"]))
-    assert res.speakers == ["spk1"]
-    assert "ProjAlpha" in (folder / "Copilot용.txt").read_text(encoding="utf-8-sig")
+    res = pipeline.run(pipeline.Job(folder, None, wav, language="en", extra_terms=["ProjAlpha"]))
+    assert res.speakers == ["other"]
+    txt = (folder / "Copilot용.txt").read_text(encoding="utf-8-sig")
+    assert "ProjAlpha" in txt and "상대방: Hello" in txt
 

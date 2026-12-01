@@ -1,41 +1,13 @@
-"""1단계(VAD 패킹 화자 분리·온도 폴백 축소) 및 2단계 A(녹음 중 백그라운드 미리 전사) 시험."""
-from types import SimpleNamespace as NS
+"""온도 폴백 축소 및 녹음 중 백그라운드 미리 전사(2단계 A) 시험."""
+import time
 
 import numpy as np
 import soundfile as sf
 
-from mrec import bg_transcribe, diarize, pipeline, transcribe, vad
+from mrec import bg_transcribe, pipeline, transcribe, vad
 from mrec.recorder import LOOP_FILE, MIC_FILE
 
 SR = 16000
-
-
-def test_diarize_vad_packing_skips_silence_and_restores_timestamps(tmp_path, monkeypatch):
-    """말소리 구간만 패킹해 화자 분리를 돌리고, 결과 시각은 원래 녹음 시각으로 정확히 복원합니다."""
-    wav = tmp_path / "loop.wav"
-    sf.write(wav, np.zeros(SR * 20, dtype=np.float32), SR)
-
-    seen_len = {}
-
-    class FakeSD:
-        sample_rate = SR
-
-        def process(self, audio, callback=None):
-            seen_len["sec"] = len(audio) / SR
-
-            class Res:
-                def sort_by_start_time(self):
-                    # 패킹된 오디오: [0.0..2.0] = 원본 [2.0..4.0], 0.6초 무음, [2.6..4.6] = 원본 [14.0..16.0]
-                    return [NS(start=0.2, end=1.8, speaker=0), NS(start=2.8, end=4.4, speaker=1)]
-
-            return Res()
-
-    monkeypatch.setattr(diarize, "make_diarizer", lambda *a, **k: FakeSD())
-    turns = diarize.diarize_file(wav, speech=[(2.0, 4.0), (14.0, 16.0)])
-    assert seen_len["sec"] < 6.0  # 20초 전체가 아니라 패킹된 ~4.6초만 처리
-    assert len(turns) == 2
-    assert abs(turns[0].start - 2.2) < 0.02 and abs(turns[0].end - 3.8) < 0.02 and turns[0].speaker == 0
-    assert abs(turns[1].start - 14.2) < 0.02 and abs(turns[1].end - 15.8) < 0.02 and turns[1].speaker == 1
 
 
 def test_temperature_fallback_is_two_stages():
@@ -85,7 +57,6 @@ def test_background_transcriber_and_pipeline_tail_merge(tmp_path, monkeypatch):
         folder, language="en", model="turbo", mic_min_db=-40.0,
         chunk_seconds=2.5, poll_seconds=0.05, safe_lag_seconds=0.2)
     bg.start()
-    import time
 
     t0 = time.monotonic()
     while time.monotonic() - t0 < 5.0 and bg.chunks_done < 2:
@@ -101,19 +72,10 @@ def test_background_transcriber_and_pipeline_tail_merge(tmp_path, monkeypatch):
     sf.write(folder / LOOP_FILE, audio9, SR)
     transcribe_calls.clear()
 
-    diarize_speech = {}
-
-    def fake_diarize(wav16k, num_speakers=None, progress=None, cancel=None, speech=None):
-        diarize_speech["segs"] = speech
-        return [diarize.Turn(0.0, 9.0, 0)]
-
-    monkeypatch.setattr(diarize, "diarize_file", fake_diarize)
-
     job = pipeline.Job(folder, folder / MIC_FILE, folder / LOOP_FILE, language="en",
-                       num_speakers=None, model="turbo", mic_min_db=-40.0, pre_transcribed=pre)
+                       model="turbo", mic_min_db=-40.0, pre_transcribed=pre)
     res = pipeline.run(job)
     # 꼬리(~3.2초)만 전사됨 (9초 전체가 아님)
     assert len(transcribe_calls) == 2 and all(d < 4.0 for d in transcribe_calls), transcribe_calls
-    # 화자 분리에는 미리 처리된 구간 + 꼬리 구간 전체가 전달됨
-    assert len(diarize_speech["segs"]) == 2
+    assert res.speakers == ["other"]
     assert res.utterances >= 2

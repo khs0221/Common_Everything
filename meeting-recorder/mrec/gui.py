@@ -15,14 +15,13 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import merge, models, output, paths, pipeline, sysinfo
+from . import models, paths, pipeline, sysinfo
 from .devices import DeviceInfo, check_device, check_text, default_backend
 from .recorder import LOOP_FILE, MIC_FILE, Recorder, new_meeting_folder
 
 log = logging.getLogger("mrec")
 
 LANG_CHOICES = [("자동(영어/한국어)", None), ("영어", "en"), ("한국어", "ko")]
-SPK_CHOICES = [("자동", None)] + [(f"{n}명", n) for n in range(1, 13)]
 MIC_CUT_CHOICES = [
     ("끔 (모든 소리)", None),
     ("약하게 (-50 dB)", -50.0),
@@ -172,42 +171,38 @@ class App:
         self.lang_cb.grid(row=0, column=1, sticky="w", padx=6)
         lang = self.settings.get("language")
         self.lang_cb.current(next((i for i, (_, v) in enumerate(LANG_CHOICES) if v == lang), 0))
-        ttk.Label(f, text="상대방 인원(나 제외)").grid(row=1, column=0, sticky="w", padx=6, pady=3)
-        self.spk_n_cb = ttk.Combobox(f, state="readonly", width=20, values=[n for n, _ in SPK_CHOICES])
-        self.spk_n_cb.grid(row=1, column=1, sticky="w", padx=6)
-        self.spk_n_cb.current(0)
-        ttk.Label(f, text="마이크 소음 차단").grid(row=2, column=0, sticky="w", padx=6, pady=3)
+        ttk.Label(f, text="마이크 소음 차단").grid(row=1, column=0, sticky="w", padx=6, pady=3)
         self.mic_cut_cb = ttk.Combobox(f, state="readonly", width=20, values=[n for n, _ in MIC_CUT_CHOICES])
-        self.mic_cut_cb.grid(row=2, column=1, sticky="w", padx=6)
+        self.mic_cut_cb.grid(row=1, column=1, sticky="w", padx=6)
         saved_cut = self.settings.get("mic_min_db", -40.0) if "mic_min_db" in self.settings else -40.0
         self.mic_cut_cb.current(next((i for i, (_, v) in enumerate(MIC_CUT_CHOICES) if v == saved_cut), 2))
-        ttk.Label(f, text="이번 회의 용어").grid(row=3, column=0, sticky="w", padx=6, pady=3)
+        ttk.Label(f, text="이번 회의 용어").grid(row=2, column=0, sticky="w", padx=6, pady=3)
         self.meeting_terms_var = tk.StringVar(value="")
         self.meeting_terms_entry = ttk.Entry(f, textvariable=self.meeting_terms_var, width=42)
-        self.meeting_terms_entry.grid(row=3, column=1, columnspan=2, sticky="we", padx=6, pady=3)
+        self.meeting_terms_entry.grid(row=2, column=1, columnspan=2, sticky="we", padx=6, pady=3)
         ttk.Label(f, text="쉼표로 구분해 넣으면 이번 회의의 인식 힌트와 교정 용어 최상단에 우선 반영됩니다.",
-                  foreground="#555").grid(row=4, column=0, columnspan=3, sticky="w", padx=6)
+                  foreground="#555").grid(row=3, column=0, columnspan=3, sticky="w", padx=6)
         self.speed_var = tk.StringVar(value=SPEED_NOTE.format(m=SPEED_FACTOR))
         ttk.Label(f, textvariable=self.speed_var, foreground="#555").grid(
-            row=5, column=0, columnspan=3, sticky="w", padx=6)
+            row=4, column=0, columnspan=3, sticky="w", padx=6)
         self.glossary_var = tk.StringVar(value="")
         ttk.Label(f, textvariable=self.glossary_var, foreground="#555", wraplength=420).grid(
-            row=6, column=0, columnspan=2, sticky="w", padx=6)
-        ttk.Button(f, text="용어 파일 열기", command=self.open_glossary).grid(row=6, column=2, padx=6, pady=2)
+            row=5, column=0, columnspan=2, sticky="w", padx=6)
+        ttk.Button(f, text="용어 파일 열기", command=self.open_glossary).grid(row=5, column=2, padx=6, pady=2)
         self._update_glossary_note()
         self.auto_var = tk.BooleanVar(value=self.settings.get("auto_process", True))
         ttk.Checkbutton(f, text="녹음을 멈추면 바로 글로 옮기기", variable=self.auto_var).grid(
-            row=7, column=0, columnspan=2, sticky="w", padx=6, pady=3)
+            row=6, column=0, columnspan=2, sticky="w", padx=6, pady=3)
         self.bg_transcribe_var = tk.BooleanVar(value=bool(self.settings.get("bg_transcribe", False)))
         ttk.Checkbutton(
             f, text="녹음 중 미리 글로 옮기기 (끝난 뒤 대기 단축, PC 부하·팬 소음 증가 가능)",
-            variable=self.bg_transcribe_var).grid(row=8, column=0, columnspan=3, sticky="w", padx=6, pady=2)
+            variable=self.bg_transcribe_var).grid(row=7, column=0, columnspan=3, sticky="w", padx=6, pady=2)
         self.prog = ttk.Progressbar(f, maximum=100, length=300)
-        self.prog.grid(row=9, column=0, columnspan=2, sticky="we", padx=6, pady=4)
+        self.prog.grid(row=8, column=0, columnspan=2, sticky="we", padx=6, pady=4)
         self.cancel_btn = ttk.Button(f, text="처리 취소", command=self.cancel_processing, state="disabled")
-        self.cancel_btn.grid(row=9, column=2, padx=6)
+        self.cancel_btn.grid(row=8, column=2, padx=6)
         self.prog_var = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.prog_var).grid(row=10, column=0, columnspan=3, sticky="w", padx=6)
+        ttk.Label(f, textvariable=self.prog_var).grid(row=9, column=0, columnspan=3, sticky="w", padx=6)
         f.columnconfigure(1, weight=1)
 
         f = ttk.LabelFrame(self.root, text="4. 결과")
@@ -217,8 +212,6 @@ class App:
         ttk.Button(f, text="저장 폴더 바꾸기", command=self.change_out_dir).grid(row=0, column=2, padx=6, pady=3)
         self.open_btn = ttk.Button(f, text="결과 폴더 열기", command=self.open_result, state="disabled")
         self.open_btn.grid(row=1, column=0, padx=6, pady=4, sticky="w")
-        self.names_btn = ttk.Button(f, text="참석자 이름 정하기", command=self.edit_names, state="disabled")
-        self.names_btn.grid(row=1, column=1, padx=6, sticky="w")
         self.reproc_btn = ttk.Button(f, text="회의 폴더 다시 처리…", command=self.reprocess_folder)
         self.reproc_btn.grid(row=2, column=0, padx=6, pady=4, sticky="w")
         self.file_btn = ttk.Button(f, text="음성 파일 하나 처리…", command=self.process_single_file)
@@ -478,7 +471,7 @@ class App:
                 msg += f" (다시 연결 {reconn}번, 끊긴 동안은 무음)"
         self.status.set(msg)
         if self.auto_var.get():
-            job = pipeline.job_for_folder(res.folder, self._lang(), self._spk_n())
+            job = pipeline.job_for_folder(res.folder, self._lang())
             job.pre_transcribed = pre
             self._start_job(job)
 
@@ -534,9 +527,6 @@ class App:
     def _lang(self):
         return LANG_CHOICES[max(0, self.lang_cb.current())][1]
 
-    def _spk_n(self):
-        return SPK_CHOICES[max(0, self.spk_n_cb.current())][1]
-
     def _mic_min_db(self) -> float | None:
         return MIC_CUT_CHOICES[max(0, self.mic_cut_cb.current())][1]
 
@@ -588,7 +578,7 @@ class App:
         self.cancel_flag.clear()
         self.last_folder = job.folder
         self.cancel_btn.configure(state="normal")
-        for w in (self.reproc_btn, self.file_btn, self.names_btn, self.start_btn):
+        for w in (self.reproc_btn, self.file_btn, self.start_btn):
             w.configure(state="disabled")
         self.prog["value"] = 0
         self.prog_var.set("시작하는 중…")
@@ -645,12 +635,8 @@ class App:
                 messagebox.showerror("글로 옮기기", err)
             return
         self.prog["value"] = 100
-        self.names_btn.configure(state="normal")
-        n = len(res.speakers)
         self.prog_var.set(pipeline.done_summary(res))
         self.status.set(f"결과: {self.last_folder}")
-        if n and messagebox.askyesno("참석자 이름", f"상대방을 {n}명으로 구분했습니다.\n지금 참석자 이름을 정할까요?"):
-            self.edit_names()
 
     def cancel_processing(self):
         if self.processing:
@@ -665,11 +651,11 @@ class App:
         if not ((folder / MIC_FILE).is_file() or (folder / LOOP_FILE).is_file()):
             messagebox.showerror("다시 처리", f"이 폴더에 {MIC_FILE} 또는 {LOOP_FILE} 가 없습니다.")
             return
-        self._start_job(pipeline.job_for_folder(folder, self._lang(), self._spk_n()))
+        self._start_job(pipeline.job_for_folder(folder, self._lang()))
 
     def process_single_file(self):
         f = filedialog.askopenfilename(
-            title="처리할 음성 파일을 고르십시오(모든 발언자를 '참석자'로 구분합니다)",
+            title="처리할 음성 파일을 고르십시오",
             filetypes=[("음성 파일", "*.wav *.flac *.mp3 *.ogg"), ("모든 파일", "*.*")])
         if not f:
             return
@@ -678,7 +664,7 @@ class App:
         except OSError as e:
             messagebox.showerror("음성 파일 처리", f"결과 폴더를 만들 수 없습니다.\n{e}")
             return
-        job = pipeline.Job(folder, None, Path(f), self._lang(), self._spk_n())
+        job = pipeline.Job(folder, None, Path(f), self._lang())
         self._start_job(job)
 
     # ------------------------------------------------------------ 결과
@@ -692,18 +678,6 @@ class App:
 
     def open_result(self):
         open_folder(self.last_folder or self.out_dir)
-
-    def edit_names(self):
-        folder = self.last_folder
-        if not folder or not (folder / output.RESULT_JSON).is_file():
-            messagebox.showinfo("참석자 이름", "먼저 글로 옮기기를 끝내 주십시오.")
-            return
-        try:
-            utts, _, names = output.load_result_json(folder)
-        except Exception as e:
-            messagebox.showerror("참석자 이름", f"결과를 읽지 못했습니다.\n{e}")
-            return
-        NamesDialog(self.root, folder, utts, names, self.status)
 
     def on_close(self):
         if self.recorder and self.recorder.running:
@@ -725,79 +699,6 @@ class App:
             self.cancel_flag.set()
         sysinfo.keep_awake(False)
         self.root.destroy()
-
-
-class NamesDialog:
-    MAX_BODY_HEIGHT = 480
-
-    def __init__(self, parent, folder: Path, utts, names: dict, status: tk.StringVar):
-        self.folder = folder
-        self.status = status
-        self.top = tk.Toplevel(parent)
-        self.top.title("참석자 이름 정하기")
-        self.top.transient(parent)
-        ttk.Label(self.top, text="대표 발언을 보고 이름을 적어 주십시오. 비워 두면 '참석자 N' 으로 남습니다.",
-                  wraplength=560).pack(anchor="w", padx=10, pady=6)
-        container = ttk.Frame(self.top)
-        container.pack(fill="both", expand=True, padx=10)
-        self.canvas = tk.Canvas(container, highlightthickness=0)
-        self.scrollbar = ttk.Scrollbar(container, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        self.scrollbar.pack(side="right", fill="y")
-        self.canvas.pack(side="left", fill="both", expand=True)
-        body = ttk.Frame(self.canvas)
-        self._body_win = self.canvas.create_window((0, 0), window=body, anchor="nw")
-        self.entries: dict[str, tk.StringVar] = {}
-        keys = ([merge.ME] if any(u.speaker == merge.ME for u in utts) else []) + merge.speakers_in(utts)
-        row = 0
-        for key in keys:
-            default = output.display_name(key, {})
-            ttk.Label(body, text=default, font=("Segoe UI", 10, "bold")).grid(row=row, column=0, sticky="nw", pady=4)
-            var = tk.StringVar(value=names.get(key, ""))
-            ttk.Entry(body, textvariable=var, width=24).grid(row=row, column=1, sticky="nw", padx=6, pady=4)
-            self.entries[key] = var
-            if key != merge.ME:
-                reps = merge.representative(utts, key, 2)
-                text = "\n".join(f"[{output.fmt_time(u.start)}] {u.text}" for u in reps)
-                ttk.Label(body, text=text, wraplength=380, foreground="#444").grid(
-                    row=row, column=2, sticky="w", pady=4)
-            row += 1
-
-        def _sync_scroll(_event=None):
-            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
-        body.bind("<Configure>", _sync_scroll)
-        body.update_idletasks()
-        req_w = max(body.winfo_reqwidth(), 520)
-        req_h = min(body.winfo_reqheight(), self.MAX_BODY_HEIGHT)
-        self.canvas.configure(width=req_w, height=req_h, scrollregion=self.canvas.bbox("all"))
-
-        def _on_wheel(event):
-            if event.num == 4:
-                self.canvas.yview_scroll(-1, "units")
-            elif event.num == 5:
-                self.canvas.yview_scroll(1, "units")
-            elif event.delta:
-                self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-
-        self.top.bind("<MouseWheel>", _on_wheel)
-        self.top.bind("<Button-4>", _on_wheel)
-        self.top.bind("<Button-5>", _on_wheel)
-
-        btns = ttk.Frame(self.top)
-        btns.pack(fill="x", padx=10, pady=8)
-        ttk.Button(btns, text="저장", command=self.save).pack(side="right", padx=4)
-        ttk.Button(btns, text="닫기", command=self.top.destroy).pack(side="right")
-
-    def save(self):
-        names = {k: v.get() for k, v in self.entries.items()}
-        try:
-            output.apply_names(self.folder, names)
-        except Exception as e:
-            messagebox.showerror("참석자 이름", f"저장하지 못했습니다.\n{e}", parent=self.top)
-            return
-        self.status.set("참석자 이름을 반영해 기록.md 와 Copilot용.txt 를 다시 썼습니다.")
-        self.top.destroy()
 
 
 def main() -> int:

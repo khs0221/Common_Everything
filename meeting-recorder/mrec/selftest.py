@@ -3,8 +3,8 @@
 1. 외부 접속 차단이 켜졌는지
 2. 모델 파일이 있는지, 경로가 C++ 라이브러리에 안전한지
 3. 녹음 계층(가짜 장치)으로 두 트랙 WAV 쓰기
-4. 동봉 표본 음성(합성 3인 대화)으로 글 옮기기·발언자 구분·결과물 생성
-5. 결과 확인: 참석자 2명 + 나, 주요 단어가 나왔는지
+4. 동봉 표본 음성(2트랙 대화)으로 글 옮기기·트랙 구분(나/상대방)·결과물 생성
+5. 결과 확인: 나·상대방 발언, 주요 단어가 나왔는지
 결과는 --selftest-out 파일(JSON)과 화면(콘솔이 있으면)에 씁니다.
 """
 from __future__ import annotations
@@ -291,15 +291,17 @@ def run(out_path: str | None = None) -> int:
             _check(results, "기록.md·Copilot용.txt 생성", bool(md) and bool(txt))
             utts, _, _ = output.load_result_json(folder)
             n_me = sum(1 for u in utts if u.speaker == "me")
-            _check(results, "발언자: 참석자 2명", res.speakers == ["spk1", "spk2"], str(res.speakers))
-            _check(results, "발언자: 나 4번 이상", n_me >= 4, str(n_me))
+            n_other = sum(1 for u in utts if u.speaker == "other")
+            _check(results, "트랙 구분: 상대방(스피커)", res.speakers == ["other"] and n_other >= 4,
+                   f"speakers={res.speakers}, other={n_other}")
+            _check(results, "트랙 구분: 나(마이크) 4번 이상", n_me >= 4, str(n_me))
             low = txt.lower()
             found = [w for w in EXPECTED_WORDS if w.lower() in low]
             _check(results, "주요 단어 인식", len(found) >= 3, f"{found}")
-            # 이름 바꾸기
-            output.apply_names(folder, {"spk1": "Alice", "me": "Kim"})
+            # 이름 바꾸기(결과 파일 재작성 확인)
+            output.apply_names(folder, {"other": "Partner", "me": "Kim"})
             txt2 = (folder / output.COPILOT_TXT).read_text(encoding="utf-8-sig")
-            _check(results, "참석자 이름 반영", "Alice:" in txt2 and "Kim:" in txt2)
+            _check(results, "표시 이름 반영", "Partner:" in txt2 and "Kim:" in txt2)
             report["sample_record_md"] = md  # 합성 표본이라 회의 내용이 아닙니다
 
             # 용어 파일(R4): exe 묶음에는 glossary 폴더가 있어야 함. 개발 환경에서는 참고.

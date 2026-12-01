@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from .merge import ME, UNKNOWN, Utterance, speakers_in
+from .merge import ME, OTHER, UNKNOWN, Utterance, speakers_in
 
 RECORD_MD = "기록.md"
 COPILOT_TXT = "Copilot용.txt"
@@ -32,7 +32,7 @@ LOWCONF_RULE = "단어 뒤의 (?) 표시는 음성 인식의 확신이 낮은 �
 
 SUMMARY_ITEMS = [
     "회의 개요 (3줄 이내)",
-    "발언자별 주요 발언 (발언자마다 핵심 3개 이내)",
+    "주요 논의 내용 (주제별 핵심 정리)",
     "결정 사항",
     "할 일 (담당자, 기한이 기록에 있으면 함께)",
     "미결 사항 (결론이 나지 않았거나 다음에 다시 논의할 것)",
@@ -57,6 +57,8 @@ def display_name(key: str, names: dict[str, str] | None = None) -> str:
         return names[key].strip()
     if key == ME:
         return "나"
+    if key == OTHER:
+        return "상대방"
     if key == UNKNOWN:
         return "참석자(구분 못 함)"
     if key.startswith("spk") and key[3:].isdigit():
@@ -100,7 +102,7 @@ def render_record_md(utts: list[Utterance], meta: dict, names: dict[str, str]) -
         lines.append(f"- 길이: {fmt_time(meta['seconds'])}")
     lines.append(f"- 언어 설정: {LANG_NAMES.get(meta.get('language'), meta.get('language'))}")
     lines.append(f"- 발언자: {_participants_line(utts, names)}")
-    lines.append("- 자동 변환 결과입니다. 단어·발언자 구분이 틀릴 수 있습니다.")
+    lines.append("- 자동 변환 결과입니다. 단어가 틀릴 수 있습니다(나=마이크, 상대방=스피커).")
     lines.append("")
     lines.append("---")
     lines.append("")

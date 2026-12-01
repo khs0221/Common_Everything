@@ -21,7 +21,7 @@ def test_same_key_for_lf_and_crlf(tmp_path):
     lf = ci_cache_key.cache_key(_copy(tmp_path / "lf", False))
     crlf = ci_cache_key.cache_key(_copy(tmp_path / "crlf", True))
     assert lf == crlf == ci_cache_key.cache_key()
-    assert lf.startswith("mrec-turbo-int8-") and len(lf) == len("mrec-turbo-int8-") + 32
+    assert lf.startswith("mrec-int8-models-") and len(lf) == len("mrec-int8-models-") + 32
 
 
 def test_key_changes_when_content_changes(tmp_path):
@@ -47,4 +47,5 @@ def test_cli_prints_and_appends_github_output(tmp_path):
 def test_workflow_uses_key_tool_not_hashfiles():
     wf = (ROOT.parent / ".github" / "workflows" / "meeting-recorder-build.yml").read_text(encoding="utf-8")
     assert "tools/ci_cache_key.py" in wf
+    assert "mrec-int8-models-${{ hashFiles" not in wf
     assert "mrec-turbo-int8-${{ hashFiles" not in wf
