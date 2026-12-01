@@ -72,7 +72,8 @@ class AlignedTrack:
                  stop: threading.Event, default_probe: Callable[[], str | None] | None = None,
                  path: Path | None = None, t0: float | None = None, samplerate: int | None = None,
                  paused: Callable[[], bool] | None = None,
-                 effective_clock: Callable[[float], float] | None = None):
+                 effective_clock: Callable[[float], float] | None = None,
+                 muted: Callable[[], bool] | None = None):
         self.name = name
         self.opener = opener
         self.clock = clock
@@ -80,6 +81,7 @@ class AlignedTrack:
         self.default_probe = default_probe  # None 이면 고른 장치에 고정
         self._is_paused = paused or (lambda: False)
         self._eff_clock = effective_clock or (lambda t: t)
+        self._is_muted = muted or (lambda: False)
         self.source: Source | None = None
         self.device_name: str | None = None
         self.open_combo: str | None = None
@@ -231,7 +233,11 @@ class AlignedTrack:
                 elif block.size:
                     if self._rs is not None:
                         block = self._rs.process(block)
-                    self.level = level_dbfs(block)
+                    if self._is_muted():
+                        self.level = -90.0
+                        block = np.zeros_like(block)
+                    else:
+                        self.level = level_dbfs(block)
                     self._q.put(("data", block, self._eff_clock(now)))  # 중지 직후 도착한 조각도 씁니다
                 if self.default_probe and now - last_probe >= DEFAULT_PROBE_S:
                     last_probe = now
@@ -296,7 +302,7 @@ class AlignedTrack:
 @dataclass
 class RecordingResult:
     folder: Path
-    mic_path: Path
+    mic_path: Path | None
     loop_path: Path
     seconds: float
     stats: dict = field(default_factory=dict)
@@ -318,6 +324,8 @@ class Recorder:
     """녹음 시작/중지. 장치 계층(Backend)을 바꿔 끼울 수 있습니다.
 
     mic_id / speaker_id 가 None 이면 '윈도우 기본 장치' 를 쓰고, 녹음 중 기본 장치가 바뀌면 따라갑니다.
+    use_mic=False 로 시작하면 마이크 장치를 열지 않고 스피커만 녹음하며, 녹음 중 set_mic_enabled() 로
+    마이크를 끄거나(무음 기록) 켤 수 있습니다.
     """
 
     def __init__(self, backend: Backend, clock: Callable[[], float] = time.monotonic):
@@ -333,9 +341,19 @@ class Recorder:
         self.paused = False
         self._pause_started: float | None = None
         self._paused_total = 0.0
+        self._mic_lock = threading.Lock()
+        self.mic_enabled = True
+        self._mic_id: str | None = None
+        self._pending_mic: AlignedTrack | None = None
 
     def _is_paused(self) -> bool:
         return self.paused
+
+    def _is_mic_muted(self) -> bool:
+        return not self.mic_enabled
+
+    def has_mic_track(self) -> bool:
+        return "mic" in self.tracks
 
     def _effective_now(self, now: float | None = None) -> float:
         """일시정지된 누적 시간을 뺀 유효 시각(초)."""
@@ -345,7 +363,15 @@ class Recorder:
                 return min(t, self._pause_started) - self._paused_total
             return t - self._paused_total
 
-    def start(self, output_root: Path, mic_id: str | None, speaker_id: str | None) -> Path:
+    def _make_mic_track(self, mic_id: str | None) -> AlignedTrack:
+        b = self.backend
+        probe_mic = getattr(b, "default_microphone_id", None) if mic_id is None else None
+        return AlignedTrack("mic", lambda: b.open_microphone(mic_id), self.clock, self._stop, probe_mic,
+                            paused=self._is_paused, effective_clock=self._effective_now,
+                            muted=self._is_mic_muted)
+
+    def start(self, output_root: Path, mic_id: str | None, speaker_id: str | None,
+              use_mic: bool = True) -> Path:
         if self.running:
             raise RuntimeError("이미 녹음 중입니다")
         output_root.mkdir(parents=True, exist_ok=True)
@@ -354,16 +380,19 @@ class Recorder:
             self.paused = False
             self._pause_started = None
             self._paused_total = 0.0
+        with self._mic_lock:
+            self.mic_enabled = bool(use_mic)
+            self._mic_id = mic_id
+            self._pending_mic = None
         b = self.backend
-        probe_mic = getattr(b, "default_microphone_id", None) if mic_id is None else None
         probe_spk = getattr(b, "default_speaker_id", None) if speaker_id is None else None
         self.tracks = {
-            "mic": AlignedTrack("mic", lambda: b.open_microphone(mic_id), self.clock, self._stop, probe_mic,
-                                paused=self._is_paused, effective_clock=self._effective_now),
             "loop": AlignedTrack("loop", lambda: b.open_loopback(speaker_id), self.clock, self._stop, probe_spk,
                                  paused=self._is_paused, effective_clock=self._effective_now),
         }
-        # 1) 두 장치를 각자의 녹음 스레드에서 엽니다(읽기도 곧바로 시작해 버퍼가 넘치지 않게).
+        if self.mic_enabled:
+            self.tracks["mic"] = self._make_mic_track(mic_id)
+        # 1) 장치를 각자의 녹음 스레드에서 엽니다(읽기도 곧바로 시작해 버퍼가 넘치지 않게).
         for t in self.tracks.values():
             t.thread.start()
         deadline = time.monotonic() + OPEN_TIMEOUT_S
@@ -376,13 +405,14 @@ class Recorder:
             # 실패하면 폴더를 만들지 않습니다.
             self._abort_start()
             raise errs[0]
-        # 2) 출발 시각 = 두 스트림 중 먼저 시작한 시각. 늦은 쪽은 앞을 무음으로 채웁니다.
+        # 2) 출발 시각 = 스트림 중 먼저 시작한 시각. 늦은 쪽은 앞을 무음으로 채웁니다.
         self.t0 = min(t.started_at for t in self.tracks.values())
         self.started_at = datetime.now()
         self.folder = None
         try:
             self.folder = new_meeting_folder(output_root, self.started_at)
-            self.tracks["mic"].attach_writer(self.folder / MIC_FILE, self.t0)
+            if "mic" in self.tracks:
+                self.tracks["mic"].attach_writer(self.folder / MIC_FILE, self.t0)
             self.tracks["loop"].attach_writer(self.folder / LOOP_FILE, self.t0)
             self._write_info(finished=False)
         except BaseException:
@@ -394,6 +424,60 @@ class Recorder:
             t.writer_thread.start()
         self.running = True
         return self.folder
+
+    def set_mic_enabled(self, enabled: bool) -> None:
+        """마이크 사용/미사용을 전환합니다.
+
+        - 녹음 중 마이크 트랙이 이미 열려 있으면 끄기(무음 기록)↔켜기(즉시 재개)만 전환합니다.
+        - 미사용 상태로 녹음을 시작했다가 중간에 켜면 그 시점에 마이크를 열어 앞 구간을 무음으로
+          맞춘 뒤 스피커 트랙과 시간축을 일치시켜 이어 씁니다.
+        """
+        enabled = bool(enabled)
+        with self._mic_lock:
+            if not self.running:
+                self.mic_enabled = enabled
+                return
+            if not enabled:
+                self.mic_enabled = False
+                if "mic" in self.tracks:
+                    self.tracks["mic"].level = -90.0
+                return
+            if "mic" in self.tracks:
+                self.mic_enabled = True
+                return
+            if self._stop.is_set() or self.folder is None:
+                return
+            if self._pending_mic is not None:
+                return
+            track = self._make_mic_track(self._mic_id)
+            self._pending_mic = track
+            track.thread.start()
+        # 장치 열기 대기는 락 밖에서(중지가 걸려도 막히지 않게)
+        track.ready.wait(OPEN_TIMEOUT_S)
+        err = track.open_error or (None if track.ready.is_set() else TimeoutError("마이크 열기 시간 초과"))
+        with self._mic_lock:
+            self._pending_mic = None
+            if err is not None:
+                track.cancel_read()
+                raise err
+            if self._stop.is_set() or not self.running or self.folder is None:
+                track.cancel_read()
+                track.thread.join(STOP_JOIN_S)
+                return
+            try:
+                self.mic_enabled = True
+                track.attach_writer(self.folder / MIC_FILE, self.t0)
+                track.writer_thread.start()
+                self.tracks["mic"] = track
+                self._write_info(finished=False)
+            except BaseException:
+                self.mic_enabled = False
+                track.cancel_read()
+                try:
+                    track.close()
+                except OSError:
+                    pass
+                raise
 
     def pause(self) -> None:
         """녹음을 일시정지합니다. 장치는 계속 읽어 버퍼 넘침을 막되 파일에는 쓰지 않습니다."""
@@ -502,14 +586,19 @@ class Recorder:
             else:
                 end = max(0.0, now - self._paused_total - self.t0)
         self._stop.set()
+        pend = self._pending_mic
+        if pend is not None:
+            pend.cancel_read()
+        with self._mic_lock:
+            tracks = list(self.tracks.values())
         # 장치는 각 녹음 스레드가 스스로 닫습니다(읽는 도중 다른 스레드에서 닫지 않음).
-        for t in self.tracks.values():
+        for t in tracks:
             t.cancel_read()
-        for t in self.tracks.values():
+        for t in tracks:
             t.finish(join_timeout)
-        # 두 트랙을 같은 길이로 맞춥니다.
-        longest = max([end] + [t.writer.seconds for t in self.tracks.values() if t.writer])
-        for t in self.tracks.values():
+        # 트랙들을 같은 길이로 맞춥니다.
+        longest = max([end] + [t.writer.seconds for t in tracks if t.writer])
+        for t in tracks:
             try:
                 t.pad_to_seconds(longest)
             except OSError as e:
@@ -522,7 +611,8 @@ class Recorder:
         self.running = False
         self._write_info(finished=True, seconds=longest)
         assert self.folder is not None
-        return RecordingResult(self.folder, self.folder / MIC_FILE, self.folder / LOOP_FILE, longest,
+        mic_path = (self.folder / MIC_FILE) if "mic" in self.tracks else None
+        return RecordingResult(self.folder, mic_path, self.folder / LOOP_FILE, longest,
                                {k: vars(t.stats) for k, t in self.tracks.items()})
 
     def _write_info(self, finished: bool, seconds: float | None = None) -> None:
@@ -533,7 +623,8 @@ class Recorder:
             "finished": finished,
             "seconds": round(seconds, 3) if seconds is not None else None,
             "paused_seconds": round(self._paused_total, 3),
-            "files": {"mic": MIC_FILE, "loop": LOOP_FILE},
+            "mic_enabled": self.mic_enabled,
+            "files": {"mic": MIC_FILE if "mic" in self.tracks else None, "loop": LOOP_FILE},
             "tracks": {k: vars(t.stats) for k, t in self.tracks.items()},
         }
         (self.folder / INFO_FILE).write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")

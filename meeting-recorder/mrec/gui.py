@@ -117,7 +117,10 @@ class App:
         pad = {"padx": 8, "pady": 4}
         f = ttk.LabelFrame(self.root, text="1. 장치")
         f.pack(fill="x", **pad)
-        ttk.Label(f, text="내 마이크").grid(row=0, column=0, sticky="w", padx=6, pady=3)
+        self.use_mic_var = tk.BooleanVar(value=bool(self.settings.get("use_mic", True)))
+        self.use_mic_chk = ttk.Checkbutton(f, text="내 마이크 사용", variable=self.use_mic_var,
+                                           command=self._on_use_mic_check)
+        self.use_mic_chk.grid(row=0, column=0, sticky="w", padx=6, pady=3)
         self.mic_cb = ttk.Combobox(f, state="readonly", width=48, values=[AUTO_DEVICE])
         self.mic_cb.grid(row=0, column=1, sticky="we", padx=6)
         self.mic_cb.current(0)
@@ -146,23 +149,27 @@ class App:
         self.pause_btn.grid(row=0, column=1, padx=6)
         self.stop_btn = ttk.Button(f, text="■ 중지", command=self.stop_recording, state="disabled")
         self.stop_btn.grid(row=0, column=2, padx=6)
+        self.mic_toggle_btn = ttk.Button(f, text="마이크 끄기", command=self.toggle_mic)
+        self.mic_toggle_btn.grid(row=0, column=3, padx=6)
         self.elapsed_var = tk.StringVar(value="00:00:00")
-        ttk.Label(f, textvariable=self.elapsed_var, font=("Segoe UI", 16)).grid(row=0, column=3, padx=12)
-        ttk.Label(f, text="나(마이크)").grid(row=1, column=0, sticky="w", padx=6)
+        ttk.Label(f, textvariable=self.elapsed_var, font=("Segoe UI", 16)).grid(row=0, column=4, padx=12)
+        self.mic_label_var = tk.StringVar(value="나(마이크)")
+        ttk.Label(f, textvariable=self.mic_label_var).grid(row=1, column=0, sticky="w", padx=6)
         self.mic_bar = ttk.Progressbar(f, maximum=100, length=300)
-        self.mic_bar.grid(row=1, column=1, columnspan=3, sticky="we", padx=6, pady=2)
+        self.mic_bar.grid(row=1, column=1, columnspan=4, sticky="we", padx=6, pady=2)
         ttk.Label(f, text="상대방(스피커)").grid(row=2, column=0, sticky="w", padx=6)
         self.loop_bar = ttk.Progressbar(f, maximum=100, length=300)
-        self.loop_bar.grid(row=2, column=1, columnspan=3, sticky="we", padx=6, pady=2)
+        self.loop_bar.grid(row=2, column=1, columnspan=4, sticky="we", padx=6, pady=2)
         self.rec_warn = tk.StringVar(value="")
         ttk.Label(f, textvariable=self.rec_warn, foreground="#b35c00", wraplength=520).grid(
-            row=3, column=0, columnspan=4, sticky="w", padx=6)
+            row=3, column=0, columnspan=5, sticky="w", padx=6)
         # 장치 끊김 등 지금 녹음에 문제가 있을 때 띄우는 빨간 경고
         self.rec_alarm = tk.StringVar(value="")
         self.alarm_label = tk.Label(f, textvariable=self.rec_alarm, fg="white", bg="#c62828",
                                     font=("Segoe UI", 11, "bold"), wraplength=520, justify="left")
         self._alarm_shown = False
-        f.columnconfigure(3, weight=1)
+        f.columnconfigure(4, weight=1)
+        self._sync_mic_widgets()
 
         f = ttk.LabelFrame(self.root, text="3. 글로 옮기기")
         f.pack(fill="x", **pad)
@@ -297,6 +304,7 @@ class App:
             return
         if self.backend is None and not self._init_backend():
             return
+        use_mic = bool(self.use_mic_var.get())
         mic_id = self._selected(self.mic_cb, self.mics)
         spk_id = self._selected(self.spk_cb, self.spks)
         self.check_btn.configure(state="disabled")
@@ -304,18 +312,23 @@ class App:
         backend = self.backend
 
         def work():
-            res = [check_device(backend, "mic", mic_id, 1.0), check_device(backend, "loop", spk_id, 1.0)]
+            res = ([check_device(backend, "mic", mic_id, 1.0)] if use_mic else []) + [
+                check_device(backend, "loop", spk_id, 1.0)
+            ]
             self.q.put(("check", res))
 
         threading.Thread(target=work, name="device-check", daemon=True).start()
 
     def _check_done(self, res: list[dict]):
         self.check_btn.configure(state="normal")
-        text = "\n\n".join(check_text(r) for r in res)
+        parts = ([] if any(r["kind"] == "mic" for r in res) else ["내 마이크: 미사용 (꺼짐)"]) + [
+            check_text(r) for r in res
+        ]
+        text = "\n\n".join(parts)
         log.info("장치 점검: %s", [{k: r.get(k) for k in ("kind", "ok", "device", "combo", "samplerate", "level_db")}
                                 for r in res])
         if all(r["ok"] for r in res):
-            self.status.set("장치 점검: 두 장치 모두 열렸습니다.")
+            self.status.set("장치 점검: 장치가 정상적으로 열렸습니다." if len(res) == 1 else "장치 점검: 두 장치 모두 열렸습니다.")
             self.last_devices = {("mic" if r["kind"] == "mic" else "loop"): r["device"] for r in res}
             messagebox.showinfo("장치 점검", text)
         else:
@@ -356,6 +369,92 @@ class App:
                 "폴더 위치", "프로그램 폴더 경로에 한글이 있어 모델을 못 읽을 수 있습니다.\n"
                 "압축을 C:\\MeetingRecorder 처럼 영어로만 된 폴더에 풀어 주십시오.")
 
+    # ------------------------------------------------------------ 마이크 사용 전환
+    def _sync_mic_widgets(self):
+        enabled = bool(self.use_mic_var.get())
+        recording = bool(self.recorder and self.recorder.running)
+        self.mic_toggle_btn.configure(text="마이크 끄기" if enabled else "마이크 켜기")
+        self.mic_label_var.set("나(마이크)" if enabled else "나(마이크 꺼짐)")
+        if not recording:
+            self.mic_cb.configure(state="readonly" if enabled else "disabled")
+        if not enabled:
+            self.mic_bar["value"] = 0
+
+    def _recording_status_text(self) -> str:
+        tags = []
+        if self.bg_transcriber is not None:
+            tags.append("미리 글로 옮기기 켜짐")
+        if not self.use_mic_var.get():
+            tags.append("마이크 꺼짐")
+        suffix = f"({', '.join(tags)})" if tags else ""
+        return f"녹음 중{suffix}… 저장 위치: {self.last_folder}"
+
+    def _on_use_mic_check(self):
+        self.set_mic_enabled(bool(self.use_mic_var.get()))
+
+    def toggle_mic(self):
+        self.set_mic_enabled(not self.use_mic_var.get())
+
+    def set_mic_enabled(self, enabled: bool):
+        enabled = bool(enabled)
+        self.use_mic_var.set(enabled)
+        self.settings["use_mic"] = enabled
+        paths.save_settings(self.settings)
+        self._sync_mic_widgets()
+        rec = self.recorder
+        if not (rec and rec.running):
+            return
+        if not enabled:
+            rec.set_mic_enabled(False)
+            self.silent_since["mic"] = None
+            if not rec.paused:
+                self.status.set(self._recording_status_text())
+            log.info("녹음 중 마이크 끔")
+            return
+        if rec.has_mic_track():
+            rec.set_mic_enabled(True)
+            self.silent_since["mic"] = time.monotonic()
+            if not rec.paused:
+                self.status.set(self._recording_status_text())
+            log.info("녹음 중 마이크 켬")
+            return
+        # 마이크 미사용으로 시작했다가 녹음 중간에 켜는 경우: 별도 스레드에서 장치를 엽니다.
+        self.mic_toggle_btn.configure(state="disabled")
+        self.use_mic_chk.configure(state="disabled")
+        self.status.set("마이크를 켜는 중…")
+
+        def work():
+            try:
+                rec.set_mic_enabled(True)
+                self.q.put(("mic_open", True, None))
+            except Exception as e:
+                log.exception("녹음 중 마이크 열기 실패")
+                self.q.put(("mic_open", False, e))
+
+        threading.Thread(target=work, name="mic-open", daemon=True).start()
+
+    def _mic_open_done(self, ok: bool, err: Exception | None):
+        self.mic_toggle_btn.configure(state="normal")
+        self.use_mic_chk.configure(state="normal")
+        rec = self.recorder
+        if ok and rec and rec.running:
+            self.silent_since["mic"] = time.monotonic()
+            self.last_devices = rec.device_names()
+            self._sync_mic_widgets()
+            if not rec.paused:
+                self.status.set(self._recording_status_text())
+            log.info("녹음 중 마이크 연결 완료: %s", self.last_devices.get("mic"))
+            return
+        self.use_mic_var.set(False)
+        self.settings["use_mic"] = False
+        paths.save_settings(self.settings)
+        self._sync_mic_widgets()
+        if rec and rec.running and not rec.paused:
+            self.status.set(self._recording_status_text())
+        if err is not None:
+            messagebox.showwarning("마이크 켜기",
+                                   f"마이크를 열지 못했습니다. 상대방 소리 녹음은 계속됩니다.\n\n{err}")
+
     # ------------------------------------------------------------ 녹음
     def start_recording(self):
         if self.processing:
@@ -365,6 +464,7 @@ class App:
             messagebox.showerror("녹음 시작", "소리 장치 기능을 시작하지 못했습니다.\n"
                                  "창의 [오류 내용 복사]로 내용을 복사해 담당자에게 보내 주십시오.")
             return
+        use_mic = bool(self.use_mic_var.get())
         mic_id = self._selected(self.mic_cb, self.mics)
         spk_id = self._selected(self.spk_cb, self.spks)
         try:
@@ -374,7 +474,7 @@ class App:
                     "저장 공간", f"남은 공간이 {free_gb:.1f}GB 입니다(1시간에 약 0.25GB). 그래도 녹음할까요?"):
                 return
             self.recorder = Recorder(self.backend)
-            folder = self.recorder.start(self.out_dir, mic_id, spk_id)
+            folder = self.recorder.start(self.out_dir, mic_id, spk_id, use_mic=use_mic)
         except Exception as e:
             log.exception("녹음 시작 실패")
             self.recorder = None
@@ -382,22 +482,23 @@ class App:
                                     "다시 시도해 주십시오.", "녹음 시작", _exc_text(e))
             messagebox.showerror("녹음 시작", f"녹음을 시작하지 못했습니다.\n장치 선택을 확인해 주십시오.\n\n{e}")
             return
-        self.settings.update({"mic_id": mic_id, "speaker_id": spk_id,
+        self.settings.update({"mic_id": mic_id, "speaker_id": spk_id, "use_mic": use_mic,
                               "bg_transcribe": bool(self.bg_transcribe_var.get())})  # None = 자동
         paths.save_settings(self.settings)
         if self.backend_error is None:
             self._hide_device_error()
         sysinfo.keep_awake(True)
         self.last_folder = folder
-        self.silent_since = {"mic": time.monotonic(), "loop": time.monotonic()}
+        self.silent_since = {"mic": time.monotonic() if use_mic else None, "loop": time.monotonic()}
         self.start_btn.configure(state="disabled")
         self.pause_btn.configure(text="❚❚ 일시정지", state="normal")
         self.stop_btn.configure(state="normal")
         for w in (self.mic_cb, self.spk_cb, self.reproc_btn, self.file_btn):
             w.configure(state="disabled")
+        self._sync_mic_widgets()
         sr = {k: t.sr for k, t in self.recorder.tracks.items()}
         self.last_devices = self.recorder.device_names()
-        log.info("녹음 시작: 표본 주파수 %s, 장치 %s, 연 방법 %s, %s", sr, self.last_devices,
+        log.info("녹음 시작: 마이크사용=%s, 표본 주파수 %s, 장치 %s, 연 방법 %s, %s", use_mic, sr, self.last_devices,
                  self.recorder.device_combos(), sysinfo.system_summary())
         self.bg_transcriber = None
         if self.bg_transcribe_var.get() and not models.missing_for(TRANSCRIBE_MODEL, self._lang() is None):
@@ -410,9 +511,7 @@ class App:
                 guard=bool(self.settings.get("tail_text_guard", True)),
                 paused=lambda: bool(rec_ref and rec_ref.paused))
             self.bg_transcriber.start()
-            self.status.set(f"녹음 중(미리 글로 옮기기 켜짐)… 저장 위치: {folder}")
-        else:
-            self.status.set(f"녹음 중… 저장 위치: {folder}")
+        self.status.set(self._recording_status_text())
 
     def toggle_pause(self):
         if not self.recorder or not self.recorder.running:
@@ -421,8 +520,8 @@ class App:
             self.recorder.resume()
             self.pause_btn.configure(text="❚❚ 일시정지")
             now = time.monotonic()
-            self.silent_since = {"mic": now, "loop": now}
-            self.status.set(f"녹음 중… 저장 위치: {self.last_folder}")
+            self.silent_since = {"mic": now if self.recorder.mic_enabled else None, "loop": now}
+            self.status.set(self._recording_status_text())
         else:
             self.recorder.pause()
             self.pause_btn.configure(text="▶ 재개")
@@ -450,8 +549,10 @@ class App:
             res = None
         sysinfo.keep_awake(False)
         self.start_btn.configure(state="normal")
-        self.mic_cb.configure(state="readonly")
         self.spk_cb.configure(state="readonly")
+        self.mic_toggle_btn.configure(state="normal")
+        self.use_mic_chk.configure(state="normal")
+        self._sync_mic_widgets()
         for w in (self.reproc_btn, self.file_btn, self.open_btn):
             w.configure(state="normal")
         self.mic_bar["value"] = self.loop_bar["value"] = 0
@@ -460,9 +561,12 @@ class App:
         if res is None:
             return
         errs = {k: v["error"] for k, v in res.stats.items() if v.get("error")}
+        mic_st = res.stats.get("mic")
+        loop_st = res.stats.get("loop")
+        mic_pad = (mic_st["frames_padded"] / max(1, mic_st["samplerate"])) if mic_st else 0.0
+        loop_pad = (loop_st["frames_padded"] / max(1, loop_st["samplerate"])) if loop_st else 0.0
         log.info("녹음 끝: %.0f초, 채운 무음(초) mic=%.1f loop=%.1f, 오류=%s", res.seconds,
-                 res.stats["mic"]["frames_padded"] / max(1, res.stats["mic"]["samplerate"]),
-                 res.stats["loop"]["frames_padded"] / max(1, res.stats["loop"]["samplerate"]), list(errs))
+                 mic_pad, loop_pad, list(errs))
         msg = f"녹음이 끝났습니다({fmt_elapsed(res.seconds)})."
         if errs:
             msg += " 녹음 중 장치 문제가 있었습니다: " + ", ".join("마이크" if k == "mic" else "스피커" for k in errs)
@@ -487,6 +591,9 @@ class App:
                 now = time.monotonic()
                 warns = []
                 for key, bar, label in (("mic", self.mic_bar, "내 마이크"), ("loop", self.loop_bar, "상대방 소리")):
+                    if key == "mic" and not (rec.mic_enabled and rec.has_mic_track()):
+                        bar["value"] = 0
+                        continue
                     db = lv.get(key, -90.0)
                     bar["value"] = max(0.0, min(100.0, (db + 60.0) / 60.0 * 100.0))
                     if db > -55.0:
@@ -509,7 +616,7 @@ class App:
         if problems:
             self.rec_alarm.set("⚠ " + " ".join(problems.values()))
             if not self._alarm_shown:
-                self.alarm_label.grid(row=4, column=0, columnspan=4, sticky="we", padx=6, pady=4)
+                self.alarm_label.grid(row=4, column=0, columnspan=5, sticky="we", padx=6, pady=4)
                 self.root.title("⚠ 녹음 장치 문제 - 회의 녹음·기록")
                 try:
                     self.root.bell()
@@ -619,6 +726,8 @@ class App:
                     self._job_done(msg[1], msg[2])
                 elif msg[0] == "check":
                     self._check_done(msg[1])
+                elif msg[0] == "mic_open":
+                    self._mic_open_done(msg[1], msg[2])
         except queue.Empty:
             pass
 
