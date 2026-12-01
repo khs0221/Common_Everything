@@ -30,25 +30,6 @@ def test_vad_finds_each_utterance(samples, tmp_path, truth):
         assert covered > 0.8 * (t["end"] - t["start"]), t
 
 
-def test_diarization_matches_truth(samples, tmp_path, truth):
-    from mrec import diarize
-
-    wav = prepare_16k_mono(samples / "sample_loop.flac", tmp_path / "l.wav")
-    turns = diarize.diarize_file(wav)
-    assert len({t.speaker for t in turns}) == 2
-    loop_truth = [t for t in truth if t["track"] == "loop"]
-    mapping = {}
-    for u in loop_truth:
-        ov = {}
-        for t in turns:
-            ov[t.speaker] = ov.get(t.speaker, 0) + max(0.0, min(u["end"], t.end) - max(u["start"], t.start))
-        best = max(ov, key=ov.get)
-        mapping.setdefault(u["speaker"], set()).add(best)
-    # 사람마다 하나의 번호, 서로 다른 번호
-    assert all(len(v) == 1 for v in mapping.values())
-    assert len({next(iter(v)) for v in mapping.values()}) == 2
-
-
 def test_full_pipeline_on_sample(samples, tmp_path, truth):
     folder = tmp_path / "회의_시험"
     folder.mkdir()
@@ -58,17 +39,15 @@ def test_full_pipeline_on_sample(samples, tmp_path, truth):
     assert (folder / output.RECORD_MD).is_file() and (folder / output.COPILOT_TXT).is_file()
     assert not (folder / "_작업중").exists()
     utts, meta, _ = output.load_result_json(folder)
-    assert res.speakers == ["spk1", "spk2"]
-    # 발언 순서: 정답의 발언자 순서(같은 사람 연속은 하나로)와 같아야 함
-    names = {"me": "me"}
+    assert res.speakers == ["other"]
+    # 트랙 순서: 정답의 나(마이크)/상대방(스피커) 전환 순서(같은 트랙 연속은 하나로)와 같아야 함
     seq = []
     for u in utts:
         if not seq or seq[-1] != u.speaker:
             seq.append(u.speaker)
     exp = []
-    first = {}
     for t in truth:
-        key = "me" if t["speaker"] == "me" else first.setdefault(t["speaker"], f"spk{len(first) + 1}")
+        key = "me" if t["speaker"] == "me" else "other"
         if not exp or exp[-1] != key:
             exp.append(key)
     assert seq == exp, (seq, exp)
@@ -82,9 +61,8 @@ def test_full_pipeline_on_sample(samples, tmp_path, truth):
 def test_single_file_mode_and_forced_language(samples, tmp_path):
     folder = tmp_path / "one"
     folder.mkdir()
-    res = pipeline.run(pipeline.Job(folder, None, samples / "sample_loop.flac", language="en", num_speakers=2,
-                                    model="turbo"))
-    assert res.speakers == ["spk1", "spk2"]
+    res = pipeline.run(pipeline.Job(folder, None, samples / "sample_loop.flac", language="en", model="turbo"))
+    assert res.speakers == ["other"]
     utts, meta, _ = output.load_result_json(folder)
     assert meta["mode"] == "single_file" and meta["language"] == "en"
     assert not any(u.speaker == "me" for u in utts)
