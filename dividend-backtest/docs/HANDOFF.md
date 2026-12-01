@@ -127,3 +127,13 @@
 * **02번 (`colab_portfolio_stress_test.ipynb`)**: 표 01 동적 헤더 바인딩(`P1-4`) 및 드리프트 방지 Self-Check 추가.
 * **07번 (`colab_kr_20y_krx_blind_stress.ipynb`)**: 과열 익절 Leave-3-Out / 11.6Y OOS 분해 검증(`P0-2`) 및 리포트 하드코딩 제거.
 * **CI 재발 방지**: `dividend-backtest/tools/check_notebooks.py` (`pyflakes` + 개인정보 정규식 스캔) 및 `.github/workflows/dividend-backtest-lint.yml` 추가.
+
+## 2026-12-01 후속 동기화 및 버그 수정 내역 (`04` · `06` · `07`번)
+
+* **04번 (`colab_screener.ipynb`)**:
+  * Cell 8 모바일 게이지 키 버그 수정(`has_whole`/`b_weights` 연동) 및 상시 리밸런싱 액션 가이드(C층 미국 ETF 2:1) 반영.
+  * Cell 6 과열 분할 익절 경보(`PBR > 3.0` + 선행 `fPER > 25`) 반영 및 **우선순위 보완** — 최근 1회 배당 삭감 또는 품질 `부분 부합` 종목에서 관찰 사유가 과열 경보에 가려지지 않고 병행 표시되도록 수정.
+  * Cell 7·8 리밸런싱 안내 문구에서 A층 초과 / C층 미달 조건을 각각 동적으로 표기하도록 보완.
+* **06번 (`colab_kr_20y_krx_10y_rolling.ipynb`)**: TOP 3 / 04번 적용중 하이라이트 및 모바일 HTML `top3-box` 파서 동기화.
+* **07번 (`colab_kr_20y_krx_blind_stress.ipynb`)**: 과열 익절 세부 조건 4종 비교(`overval`, `overval_cape3`, `overval_both`, `overval_pbr3`), 04번 실전정합 결합 검증, 실제 발동 종목 1년 후 수익률 적중률 검증 동기화.
+
