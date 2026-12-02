@@ -222,29 +222,39 @@ class Transcriber:
 
     TEMPERATURES = (0.0, 0.2)  # 고온(0.4~0.6) 재시도는 환각과 소요 시간을 늘려 2단계까지만 사용
 
-    def _run(self, audio, language: str | None, words: bool, hints: bool = True):
+    def _run(self, audio, language: str | None, words: bool, hints: bool = True,
+             cancel: Callable[[], bool] | None = None):
         # hotwords: faster-whisper 1.2.1 은 30초 창마다 프롬프트 앞에 붙입니다(get_prompt).
         # initial_prompt 는 condition_on_previous_text=False 이면 묶음의 첫 창에만 쓰여 쓰지 않습니다(R4).
+        if cancel and cancel():
+            raise InterruptedError
         hot = self.hotwords if (hints and self._hints_active(language)) else None
         segs, info = self.model.transcribe(
             audio, language=language, beam_size=self.beam_size, vad_filter=False,
             condition_on_previous_text=self.prev_text, word_timestamps=words, hotwords=hot,
             without_timestamps=False, temperature=self.TEMPERATURES,
             log_prob_threshold=-1.0, no_speech_threshold=NO_SPEECH_THRESHOLD, compression_ratio_threshold=2.4)
-        return list(segs), info
+        out = []
+        for s in segs:
+            if cancel and cancel():
+                raise InterruptedError
+            out.append(s)
+        return out, info
 
-    def transcribe_window(self, audio, offset: float, language: str | None, words: bool) -> list[Segment]:
+    def transcribe_window(self, audio, offset: float, language: str | None, words: bool,
+                          cancel: Callable[[], bool] | None = None) -> list[Segment]:
         """language: None=자동(영어/한국어), 'en', 'ko'."""
-        segs, info = self._run(audio, language, words)
+        kw = {"cancel": cancel} if cancel is not None else {}
+        segs, info = self._run(audio, language, words, **kw)
         lang = language or info.language
         if language is None and info.language not in AUTO_LANGS:
             probs = dict(info.all_language_probs or [])
             lang = max(AUTO_LANGS, key=lambda k: probs.get(k, 0.0))
-            segs, info = self._run(audio, lang, words)
+            segs, info = self._run(audio, lang, words, **kw)
         if self._hints_active(lang) and any(self.hint_echo(s.text) or self.short_hint_only(s) for s in segs):
             # 힌트 때문에 말하지 않은 용어가 끼어든 것으로 보이면 이 묶음은 힌트 없이 다시 옮깁니다.
             self.hint_retries = getattr(self, "hint_retries", 0) + 1
-            segs, info = self._run(audio, lang, words, hints=False)
+            segs, info = self._run(audio, lang, words, hints=False, **kw)
         out: list[Segment] = []
         guard = HallucinationGuard(audio) if (HALLUCINATION_GUARD and getattr(self, "guard", True)) else None
         self._dropped_now = []
@@ -301,7 +311,7 @@ class Transcriber:
                 audio = np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.float32)
                 del pieces
                 if len(audio) >= TARGET_SR * 0.2:
-                    for s in self.transcribe_window(audio, 0.0, lang, words):
+                    for s in self.transcribe_window(audio, 0.0, lang, words, cancel=cancel):
                         out.extend(tmap.restore(s))
                     self.dropped = getattr(self, "dropped", []) + [(tmap.to_orig(t), x) for t, x in self._dropped_now]
                 done += sum(b - a for a, b in pack)

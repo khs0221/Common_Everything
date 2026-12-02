@@ -100,6 +100,7 @@ class App:
         self.last_folder: Path | None = None
         self.processing = False
         self.bg_transcriber = None
+        self._stopping_bg = None
         self.cancel_flag = threading.Event()
         self.silent_since = {"mic": None, "loop": None}
         self.last_devices: dict = {}
@@ -534,13 +535,14 @@ class App:
             return
         self.pause_btn.configure(text="❚❚ 일시정지", state="disabled")
         self.stop_btn.configure(state="disabled")
-        pre = None
-        if self.bg_transcriber is not None:
+        bg = self.bg_transcriber
+        self.bg_transcriber = None
+        if bg is not None:
             try:
-                pre = self.bg_transcriber.stop()
+                bg.request_stop()  # UI 를 멈추지 않고 중단 신호만 먼저 보냄
             except Exception:
-                log.exception("미리 처리 중지 오류")
-            self.bg_transcriber = None
+                log.exception("미리 처리 중지 요청 오류")
+            self._stopping_bg = bg
         try:
             res = self.recorder.stop()
         except Exception as e:
@@ -576,8 +578,7 @@ class App:
         self.status.set(msg)
         if self.auto_var.get():
             job = pipeline.job_for_folder(res.folder, self._lang())
-            job.pre_transcribed = pre
-            self._start_job(job)
+            self._start_job(job, bg_waiter=bg)
 
     def _tick(self):
         rec = self.recorder
@@ -661,7 +662,7 @@ class App:
             pass
         open_folder(d)
 
-    def _start_job(self, job: pipeline.Job):
+    def _start_job(self, job: pipeline.Job, bg_waiter=None):
         model = TRANSCRIBE_MODEL
         miss = models.missing_for(model, self._lang() is None)
         if miss:
@@ -690,6 +691,8 @@ class App:
         self.prog["value"] = 0
         self.prog_var.set("시작하는 중…")
         sysinfo.keep_awake(True)
+        prev_bg = self._stopping_bg
+        self._stopping_bg = None
         t0 = time.monotonic()
 
         def progress(name, frac):
@@ -697,16 +700,33 @@ class App:
 
         def work():
             try:
+                # 백그라운드 미리 전사 스레드가 완전히 종료·메모리 해제된 뒤에 본 처리를 시작합니다
+                # (두 스레드가 동시에 whisper 모델을 올려 mkl_malloc 메모리 부족이 나는 현상 방지).
+                wait_bg = bg_waiter or prev_bg
+                if wait_bg is not None:
+                    if wait_bg.is_alive():
+                        progress("미리 처리 정리 중", 0.0)
+                    pre = wait_bg.wait_and_collect(cancel=self.cancel_flag.is_set)
+                    if bg_waiter is not None and pre is not None:
+                        job.pre_transcribed = pre
                 res = pipeline.run(job, progress, cancel=self.cancel_flag.is_set)
                 self.q.put(("done", res, None))
             except InterruptedError:
                 self.q.put(("done", None, "취소했습니다."))
             except MemoryError:
                 log.exception("메모리 부족")
-                self.q.put(("done", None, "메모리가 부족합니다. 다른 프로그램을 닫고 다시 처리해 주십시오."))
+                self.q.put(("done", None,
+                            "메모리가 부족합니다. 다른 프로그램을 닫고 [회의 폴더 다시 처리…]로 다시 시도해 주십시오"
+                            "(녹음 파일은 저장되어 있습니다)."))
             except Exception as e:
                 log.exception("처리 오류")
-                self.q.put(("done", None, f"처리 중 오류가 났습니다: {type(e).__name__}: {e}"))
+                msg_low = str(e).lower()
+                if "malloc" in msg_low or "allocate memory" in msg_low or "out of memory" in msg_low:
+                    self.q.put(("done", None,
+                                "메모리가 부족합니다(할당 실패). 다른 프로그램을 닫고 [회의 폴더 다시 처리…]로 "
+                                "다시 시도해 주십시오(녹음 파일은 저장되어 있습니다)."))
+                else:
+                    self.q.put(("done", None, f"처리 중 오류가 났습니다: {type(e).__name__}: {e}"))
 
         threading.Thread(target=work, name="process", daemon=True).start()
 
