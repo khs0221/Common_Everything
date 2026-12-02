@@ -59,7 +59,7 @@ def test_background_transcriber_and_pipeline_tail_merge(tmp_path, monkeypatch):
     bg.start()
 
     t0 = time.monotonic()
-    while time.monotonic() - t0 < 5.0 and bg.chunks_done < 2:
+    while time.monotonic() - t0 < 5.0 and bg.chunks_done < 4:
         time.sleep(0.05)
     pre = bg.stop()
     assert pre is not None and pre.has_any()
