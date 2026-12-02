@@ -15,17 +15,15 @@ Teams 같은 화상회의를 내 PC 에서 녹음하고, PC 안에서 글로 옮
 
 ## 1. 내려받기
 
-준비물: 이 저장소를 볼 수 있는 **깃허브 계정**(로그인해야 내려받을 수 있습니다).
+**로그인 없이 바로 내려받기(권장)**:
+- 아래 고정 링크를 누르면 GitHub 로그인 없이 최신 `MeetingRecorder-windows.zip`(약 0.96GB)이 바로 내려받아집니다.
+  - https://github.com/khs0221/Common_Everything/releases/download/meeting-recorder-latest/MeetingRecorder-windows.zip
+- 또는 저장소 오른쪽 **Releases** → **MeetingRecorder 최신 윈도우 빌드** → `MeetingRecorder-windows.zip` 을 누릅니다.
 
-1. 웹 브라우저로 깃허브에 **로그인**한 뒤 이 저장소 페이지를 엽니다.
-2. 위쪽 **Actions** 탭 → 왼쪽 목록의 **회의 녹음 프로그램 윈도우 빌드** 를 누릅니다.
-3. 오른쪽 목록에서 **초록색 체크** 표시이면서 이름 옆에 **main** 이라고 적힌 실행(또는 **Manually run** 이라고 적힌 실행)을 누릅니다.
-   - exe 묶음은 이 두 가지 실행에만 올라갑니다. 다른 브랜치 이름이 적힌 실행은 시험만 하므로 **Artifacts** 에 묶음이 없습니다.
-4. 아래로 내려 **Artifacts** 칸의 **MeetingRecorder-windows** 를 누르면 zip 파일(약 1.0GB)이 내려받아집니다.
-   - **묶음은 만들어진 뒤 7일이 지나면 사라집니다.** 또 매주 정리 작업이 돌아 **최신 2개만** 남깁니다.
-   - 목록에 묶음이 없으면, 저장소 권한이 있는 경우 오른쪽 위 **Run workflow** → **Branch: main** → 초록색 **Run workflow** 를 누르고
-     20~30분 뒤 새로 생긴 실행에서 받으십시오. 권한이 없으면 담당자에게 만들어 달라고 요청하십시오.
-   - `selftest-result` 는 개발용 시험 결과이니 받지 않아도 됩니다.
+*(참고 — Actions 에서 직접 받거나 새로 빌드할 때, 깃허브 로그인 필요)*:
+1. 위쪽 **Actions** 탭 → 왼쪽 목록의 **회의 녹음 프로그램 윈도우 빌드** 를 누릅니다.
+2. 오른쪽 목록에서 **초록색 체크** 표시이면서 기본 브랜치(또는 **Manually run**) 실행을 눌러 **Summary** 맨 아래 **Artifacts** 의 **MeetingRecorder-windows** 를 받습니다.
+   - 새로 빌드하려면 오른쪽 위 **Run workflow** 를 누르고 10~15분 뒤 완료되면 위 Releases 링크도 자동으로 최신본으로 갱신됩니다.
 
 ## 2. 압축 풀기
 
