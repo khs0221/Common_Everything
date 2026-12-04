@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Teams 자동 회의 참석",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "기존 Chrome Teams(teams.cloud.microsoft) 로그인 계정을 그대로 사용해 일정의 'ID로 참가'로 자동 입장합니다.",
   "permissions": [
     "storage",
@@ -31,7 +31,8 @@
         "https://teams.live.com/*"
       ],
       "js": ["content_teams.js"],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ]
 }
