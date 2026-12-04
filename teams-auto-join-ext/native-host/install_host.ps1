@@ -4,9 +4,15 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$hostDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$batPath = Join-Path $hostDir "host.bat"
-$manifestPath = Join-Path $hostDir "com.teamsautojoin.power.json"
+$srcDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$installDir = Join-Path $env:LOCALAPPDATA "TeamsAutoJoinHost"
+
+New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+Copy-Item (Join-Path $srcDir "host.ps1") (Join-Path $installDir "host.ps1") -Force
+Copy-Item (Join-Path $srcDir "host.bat") (Join-Path $installDir "host.bat") -Force
+
+$batPath = Join-Path $installDir "host.bat"
+$manifestPath = Join-Path $installDir "com.teamsautojoin.power.json"
 
 $manifest = @{
     name = "com.teamsautojoin.power"
@@ -23,5 +29,5 @@ $regPath = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.teamsautojoin.
 New-Item -Path $regPath -Force | Out-Null
 Set-ItemProperty -Path $regPath -Name "(Default)" -Value $manifestPath
 
-Write-Host "PC shutdown host registered successfully for extension: $ExtensionId"
-Write-Host "Manifest: $manifestPath"
+Write-Host "PC shutdown host installed permanently to: $installDir"
+Write-Host "Registered for extension: $ExtensionId"
