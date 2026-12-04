@@ -282,7 +282,7 @@
     </div>
 
     <section class="card">
-      <h2>새 회의 예약</h2>
+      <h2 id="formHeading">새 회의 예약</h2>
       <form id="meetingForm">
         <div class="mode-tabs">
           <button type="button" id="tabId" class="mode-tab active">회의 ID + 비밀번호</button>
@@ -372,7 +372,10 @@
           </div>
         </div>
 
-        <button type="submit" class="btn" style="width: 100%; margin-top: 4px;">예약 등록</button>
+        <div style="display: flex; gap: 6px; margin-top: 4px;">
+          <button type="submit" id="btnSubmit" class="btn" style="flex: 1;">예약 등록</button>
+          <button type="button" id="btnCancelEdit" class="btn btn-secondary hidden">취소</button>
+        </div>
       </form>
     </section>
 
