@@ -164,3 +164,52 @@ def keep_awake(on: bool) -> None:
         ctypes.windll.kernel32.SetThreadExecutionState(flags)
     except Exception:
         pass
+
+
+AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_VALUE_NAME = "MeetingRecorder"
+
+
+def autostart_command() -> str:
+    """윈도우 로그인 시 최소화 상태로 실행할 명령줄."""
+    if getattr(sys, "frozen", False):
+        return f'"{Path(sys.executable).resolve()}" --minimized'
+    from . import paths
+
+    script = paths.app_dir() / "app.py"
+    return f'"{Path(sys.executable).resolve()}" "{script}" --minimized'
+
+
+def get_autostart() -> bool:
+    """윈도우 시작 시 자동 실행 등록 여부(비윈도우는 False)."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_REG_PATH, 0, winreg.KEY_READ) as k:
+            val, _ = winreg.QueryValueEx(k, AUTOSTART_VALUE_NAME)
+            return bool(str(val).strip())
+    except OSError:
+        return False
+
+
+def set_autostart(enabled: bool) -> tuple[bool, str]:
+    """윈도우 로그인 시 최소화 자동 실행 등록/해제(관리자 권한 불필요, HKCU Run 사용)."""
+    if os.name != "nt":
+        return False, "Windows에서만 지원되는 기능입니다."
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_REG_PATH, 0, winreg.KEY_SET_VALUE) as k:
+            if enabled:
+                winreg.SetValueEx(k, AUTOSTART_VALUE_NAME, 0, winreg.REG_SZ, autostart_command())
+            else:
+                try:
+                    winreg.DeleteValue(k, AUTOSTART_VALUE_NAME)
+                except FileNotFoundError:
+                    pass
+        return True, ""
+    except OSError as e:
+        return False, str(e)
+

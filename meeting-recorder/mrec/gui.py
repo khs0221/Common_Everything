@@ -87,7 +87,7 @@ def open_folder(p: Path) -> None:
 
 
 class App:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, minimized: bool = False):
         self.root = root
         self.settings = paths.load_settings()
         self.out_dir = Path(self.settings.get("output_dir") or paths.default_output_dir())
@@ -101,19 +101,36 @@ class App:
         self.processing = False
         self.bg_transcriber = None
         self._stopping_bg = None
-        self.schedule: schedule.RecordingSchedule | None = None
         self._now = datetime.now
+        self.schedule_rules: list[schedule.ScheduleRule] = schedule.load_rules(self.settings.get("schedules"))
+        self._active_sched_key: str | None = None
+        self._active_sched_end: datetime | None = None
+        self._active_sched_label: str = ""
+        self._active_sched_covered: set[str] = set()
+        self._done_sched_keys: set[str] = set()
         self.cancel_flag = threading.Event()
         self.silent_since = {"mic": None, "loop": None}
         self.last_devices: dict = {}
 
         root.title("회의 녹음·기록")
-        root.minsize(560, 0)
+        root.minsize(580, 0)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build()
+        self._prune_expired_once_rules(save=True)
+        self._refresh_schedule_ui()
+        if os.name == "nt" and sysinfo.get_autostart():
+            sysinfo.set_autostart(True)  # 프로그램 폴더 이동 시 경로 자동 최신화
         self._init_backend()
         self.root.after(200, self._tick)
         self._check_models()
+        if minimized:
+            self.root.after(100, self._minimize_window)
+
+    def _minimize_window(self):
+        try:
+            self.root.iconify()
+        except tk.TclError:
+            pass
 
     # ------------------------------------------------------------ 화면 구성
     def _build(self):
@@ -163,32 +180,74 @@ class App:
         ttk.Label(f, text="상대방(스피커)").grid(row=2, column=0, sticky="w", padx=6)
         self.loop_bar = ttk.Progressbar(f, maximum=100, length=300)
         self.loop_bar.grid(row=2, column=1, columnspan=4, sticky="we", padx=6, pady=2)
-        # 간단형 녹음 예약(시작 시각 ~ 종료 시각/분)
+        # 주기적 요일·시간대 / 1회 녹음 예약
         sf = ttk.Frame(f)
         sf.grid(row=3, column=0, columnspan=5, sticky="we", padx=6, pady=(6, 2))
         def_s, def_e = schedule.default_schedule_inputs(self._now())
         ttk.Label(sf, text="녹음 예약").pack(side="left")
-        ttk.Label(sf, text="시작").pack(side="left", padx=(10, 4))
+        ttk.Label(sf, text="시작").pack(side="left", padx=(8, 3))
         self.sched_start_var = tk.StringVar(value=def_s)
-        self.sched_start_entry = ttk.Entry(sf, textvariable=self.sched_start_var, width=8)
+        self.sched_start_entry = ttk.Entry(sf, textvariable=self.sched_start_var, width=6)
         self.sched_start_entry.pack(side="left")
-        ttk.Label(sf, text="~ 종료").pack(side="left", padx=(8, 4))
+        ttk.Label(sf, text="~ 종료").pack(side="left", padx=(6, 3))
         self.sched_end_var = tk.StringVar(value=def_e)
-        self.sched_end_entry = ttk.Entry(sf, textvariable=self.sched_end_var, width=8)
+        self.sched_end_entry = ttk.Entry(sf, textvariable=self.sched_end_var, width=6)
         self.sched_end_entry.pack(side="left")
-        self.sched_btn = ttk.Button(sf, text="예약 걸기", command=self.toggle_schedule)
-        self.sched_btn.pack(side="left", padx=(10, 0))
-        self._sched_hint = "예: 14:00 ~ 15:00 또는 종료에 '60분' 입력 (대기 중 절전 방지 · Win+L 잠금에서도 구동)"
+        ttk.Label(sf, text="메모").pack(side="left", padx=(8, 3))
+        self.sched_label_var = tk.StringVar(value="")
+        self.sched_label_entry = ttk.Entry(sf, textvariable=self.sched_label_var, width=12)
+        self.sched_label_entry.pack(side="left", fill="x", expand=True)
+        self.sched_add_btn = ttk.Button(sf, text="예약 추가", command=self.add_schedule_rule)
+        self.sched_add_btn.pack(side="left", padx=(8, 0))
+
+        df = ttk.Frame(f)
+        df.grid(row=4, column=0, columnspan=5, sticky="we", padx=6, pady=2)
+        ttk.Label(df, text="반복 요일").pack(side="left", padx=(0, 6))
+        self.sched_day_vars: list[tk.BooleanVar] = []
+        for wd_txt in schedule.WEEKDAY_LABELS:
+            v = tk.BooleanVar(value=False)
+            self.sched_day_vars.append(v)
+            ttk.Checkbutton(df, text=wd_txt, variable=v).pack(side="left", padx=2)
+        ttk.Button(df, text="평일", width=4,
+                   command=lambda: self._set_weekdays_preset((0, 1, 2, 3, 4))).pack(side="left", padx=(8, 2))
+        ttk.Button(df, text="매일", width=4,
+                   command=lambda: self._set_weekdays_preset((0, 1, 2, 3, 4, 5, 6))).pack(side="left", padx=2)
+        ttk.Button(df, text="1회", width=4,
+                   command=lambda: self._set_weekdays_preset(())).pack(side="left", padx=2)
+
+        lf = ttk.Frame(f)
+        lf.grid(row=5, column=0, columnspan=5, sticky="we", padx=6, pady=2)
+        self.sched_list = tk.Listbox(lf, height=3, exportselection=False)
+        self.sched_list.pack(side="left", fill="x", expand=True)
+        self.sched_list.bind("<Double-Button-1>", lambda _e: self.toggle_selected_schedule())
+        sb = ttk.Scrollbar(lf, orient="vertical", command=self.sched_list.yview)
+        sb.pack(side="left", fill="y")
+        self.sched_list.configure(yscrollcommand=sb.set)
+        bf = ttk.Frame(lf)
+        bf.pack(side="left", padx=(6, 0), fill="y")
+        self.sched_toggle_btn = ttk.Button(bf, text="켜기/끄기", width=9, command=self.toggle_selected_schedule)
+        self.sched_toggle_btn.pack(pady=(0, 2))
+        self.sched_del_btn = ttk.Button(bf, text="삭제", width=9, command=self.delete_selected_schedule)
+        self.sched_del_btn.pack()
+
+        self._sched_hint = "요일을 안 고르면 1회 예약, 고르면 매주 반복됩니다 (종료에 '60분' 입력 가능 · Win+L 잠금 대응)."
         self.sched_status_var = tk.StringVar(value=self._sched_hint)
-        self.sched_status_label = ttk.Label(f, textvariable=self.sched_status_var, foreground="#555", wraplength=520)
-        self.sched_status_label.grid(row=4, column=0, columnspan=5, sticky="w", padx=6)
+        self.sched_status_label = ttk.Label(f, textvariable=self.sched_status_var, foreground="#555", wraplength=540)
+        self.sched_status_label.grid(row=6, column=0, columnspan=5, sticky="w", padx=6)
+
+        self.autostart_var = tk.BooleanVar(value=sysinfo.get_autostart())
+        self.autostart_chk = ttk.Checkbutton(
+            f, text="Windows 시작 시 최소화로 자동 실행 (예약 대기용 · 대기 시 메모리 소량)",
+            variable=self.autostart_var, command=self.toggle_autostart)
+        self.autostart_chk.grid(row=7, column=0, columnspan=5, sticky="w", padx=6, pady=(1, 2))
+
         self.rec_warn = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.rec_warn, foreground="#b35c00", wraplength=520).grid(
-            row=5, column=0, columnspan=5, sticky="w", padx=6)
+        ttk.Label(f, textvariable=self.rec_warn, foreground="#b35c00", wraplength=540).grid(
+            row=8, column=0, columnspan=5, sticky="w", padx=6)
         # 장치 끊김 등 지금 녹음에 문제가 있을 때 띄우는 빨간 경고
         self.rec_alarm = tk.StringVar(value="")
         self.alarm_label = tk.Label(f, textvariable=self.rec_alarm, fg="white", bg="#c62828",
-                                    font=("Segoe UI", 11, "bold"), wraplength=520, justify="left")
+                                    font=("Segoe UI", 11, "bold"), wraplength=540, justify="left")
         self._alarm_shown = False
         f.columnconfigure(4, weight=1)
         self._sync_mic_widgets()
@@ -478,82 +537,206 @@ class App:
                                    f"마이크를 열지 못했습니다. 상대방 소리 녹음은 계속됩니다.\n\n{err}")
 
     # ------------------------------------------------------------ 녹음 예약
+    def _has_enabled_schedule(self) -> bool:
+        return self._active_sched_end is not None or any(r.enabled for r in self.schedule_rules)
+
     def _update_keep_awake(self):
-        busy = bool((self.recorder and self.recorder.running) or self.processing or self.schedule is not None)
+        busy = bool((self.recorder and self.recorder.running) or self.processing or self._has_enabled_schedule())
         sysinfo.keep_awake(busy)
 
-    def toggle_schedule(self):
-        if self.schedule is not None:
-            self.cancel_schedule()
-            return
+    def _set_weekdays_preset(self, days: tuple[int, ...]):
+        day_set = set(days)
+        for i, v in enumerate(self.sched_day_vars):
+            v.set(i in day_set)
+
+    def _save_schedule_rules(self):
+        self.settings["schedules"] = schedule.dump_rules(self.schedule_rules)
+        paths.save_settings(self.settings)
+
+    def _prune_expired_once_rules(self, save: bool = True) -> bool:
         now = self._now()
+        kept = [r for r in self.schedule_rules
+                if not schedule.is_rule_expired_once(r, now, done_keys=self._done_sched_keys)]
+        if len(kept) == len(self.schedule_rules):
+            return False
+        self.schedule_rules = kept
+        if save:
+            self._save_schedule_rules()
+        return True
+
+    def _selected_schedule_index(self) -> int | None:
+        sel = self.sched_list.curselection()
+        if sel:
+            idx = int(sel[0])
+            if 0 <= idx < len(self.schedule_rules):
+                return idx
+        if len(self.schedule_rules) == 1:
+            return 0
+        return None
+
+    def _refresh_schedule_ui(self, select_idx: int | None = None):
+        if select_idx is None:
+            sel = self.sched_list.curselection()
+            select_idx = int(sel[0]) if sel else None
+        self.sched_list.delete(0, tk.END)
+        for r in self.schedule_rules:
+            self.sched_list.insert(tk.END, schedule.format_rule_line(r))
+        if select_idx is not None and 0 <= select_idx < len(self.schedule_rules):
+            self.sched_list.selection_set(select_idx)
+        now = self._now()
+        st = schedule.format_next_status(
+            self.schedule_rules, now,
+            active_end_at=self._active_sched_end,
+            active_label=self._active_sched_label,
+            done_keys=self._done_sched_keys,
+            default_hint=self._sched_hint,
+        )
+        self.sched_status_var.set(st)
+        has_active = self._active_sched_end is not None or (
+            schedule.next_upcoming(self.schedule_rules, now, done_keys=self._done_sched_keys) is not None
+        )
+        self.sched_status_label.configure(foreground="#0d47a1" if has_active else "#555")
+        self._update_keep_awake()
+
+    def add_schedule_rule(self):
+        now = self._now()
+        days = [i for i, v in enumerate(self.sched_day_vars) if v.get()]
         try:
-            sched = schedule.parse_schedule(self.sched_start_var.get(), self.sched_end_var.get(), now)
+            rule = schedule.parse_rule(
+                self.sched_start_var.get(),
+                self.sched_end_var.get(),
+                weekdays=days,
+                now=now,
+                label=self.sched_label_var.get(),
+            )
         except ValueError as e:
             messagebox.showwarning("녹음 예약", str(e))
             return
-        if self.recorder and self.recorder.running:
-            sched.started = True
-        self.schedule = sched
-        self.sched_start_entry.configure(state="disabled")
-        self.sched_end_entry.configure(state="disabled")
-        self.sched_btn.configure(text="예약 취소")
-        self.sched_status_label.configure(foreground="#0d47a1")
-        st = schedule.format_schedule_status(sched, now)
-        self.sched_status_var.set(st)
-        self.status.set(st)
-        self._update_keep_awake()
-        log.info("녹음 예약 설정: %s ~ %s", sched.start_at.isoformat(timespec="seconds"),
-                 sched.end_at.isoformat(timespec="seconds"))
+        self.schedule_rules.append(rule)
+        self._save_schedule_rules()
+        self.sched_label_var.set("")
+        self._refresh_schedule_ui(select_idx=len(self.schedule_rules) - 1)
+        self.status.set(f"예약을 추가했습니다: {schedule.format_rule_line(rule)}")
+        log.info("녹음 예약 추가: %s", rule.to_dict())
 
-    def cancel_schedule(self, keep_status: bool = False):
-        was_active = self.schedule is not None
-        self.schedule = None
-        self.sched_start_entry.configure(state="normal")
-        self.sched_end_entry.configure(state="normal")
-        self.sched_btn.configure(text="예약 걸기")
-        self.sched_status_label.configure(foreground="#555")
-        self.sched_status_var.set(self._sched_hint)
-        self._update_keep_awake()
-        if was_active and not keep_status:
-            self.status.set("녹음 예약을 취소했습니다.")
-            log.info("녹음 예약 취소")
+    def toggle_selected_schedule(self):
+        idx = self._selected_schedule_index()
+        if idx is None:
+            return
+        rule = self.schedule_rules[idx]
+        rule.enabled = not rule.enabled
+        self._save_schedule_rules()
+        self._refresh_schedule_ui(select_idx=idx)
+        self.status.set(f"예약을 {'켰습니다' if rule.enabled else '껐습니다'}: {schedule.format_rule_line(rule)}")
+        log.info("녹음 예약 상태 변경: id=%s enabled=%s", rule.id, rule.enabled)
+
+    def delete_selected_schedule(self):
+        idx = self._selected_schedule_index()
+        if idx is None:
+            return
+        rule = self.schedule_rules.pop(idx)
+        if self._active_sched_key and self._active_sched_key.startswith(f"{rule.id}:"):
+            self._active_sched_key = None
+            self._active_sched_end = None
+            self._active_sched_label = ""
+            self._active_sched_covered.clear()
+        self._save_schedule_rules()
+        next_sel = min(idx, len(self.schedule_rules) - 1) if self.schedule_rules else None
+        self._refresh_schedule_ui(select_idx=next_sel)
+        self.status.set(f"예약을 삭제했습니다: {schedule.format_rule_line(rule)}")
+        log.info("녹음 예약 삭제: id=%s", rule.id)
+
+    def _finish_active_schedule(self):
+        if self._active_sched_key:
+            self._done_sched_keys.add(self._active_sched_key)
+        self._done_sched_keys.update(self._active_sched_covered)
+        self._active_sched_key = None
+        self._active_sched_end = None
+        self._active_sched_label = ""
+        self._active_sched_covered.clear()
+        self._prune_expired_once_rules(save=True)
+        self._refresh_schedule_ui()
+
+    def toggle_autostart(self):
+        want = bool(self.autostart_var.get())
+        ok, err = sysinfo.set_autostart(want)
+        if not ok:
+            self.autostart_var.set(not want)
+            messagebox.showwarning("자동 실행", f"Windows 시작 시 자동 실행을 설정하지 못했습니다.\n\n{err}")
+            return
+        self.status.set(
+            "Windows 시작 시 최소화로 자동 실행되도록 설정했습니다." if want
+            else "Windows 시작 시 자동 실행을 해제했습니다."
+        )
+        log.info("Windows 시작 시 자동 실행: %s", want)
 
     def _check_schedule(self):
-        sched = self.schedule
-        if sched is None:
-            return
         now = self._now()
-        if not sched.started:
-            if now >= sched.end_at:
-                log.warning("녹음 예약 시간 경과로 해제")
-                self.cancel_schedule(keep_status=True)
-                self.status.set("예약 종료 시각이 지나 녹음 예약을 해제했습니다.")
-                return
-            if now >= sched.start_at:
-                if self.recorder and self.recorder.running:
-                    sched.started = True
-                elif self.processing:
-                    self.sched_status_var.set("예약 시각 도달: 이전 처리 완료 후 바로 시작합니다…")
-                    return
-                else:
-                    if self.start_recording(interactive=False):
-                        sched.started = True
-                        log.info("예약 녹음 자동 시작(종료 예정 %s)", sched.end_at.isoformat(timespec="seconds"))
-                    else:
-                        self.cancel_schedule(keep_status=True)
-                        self.status.set("예약 녹음을 시작하지 못했습니다. 장치 선택을 확인해 주십시오.")
-                        return
-        else:
+        if self._active_sched_end is not None:
             if not (self.recorder and self.recorder.running):
-                self.cancel_schedule(keep_status=True)
+                self._finish_active_schedule()
                 return
-            if now >= sched.end_at:
+            # 겹치는 다른 활성 예약이 더 늦게 끝나면 종료 시각을 연장
+            for r in self.schedule_rules:
+                win = schedule.next_window(r, now, done_keys=self._done_sched_keys)
+                if win is None:
+                    continue
+                s_at, e_at, occ_key = win
+                if s_at <= now < e_at and occ_key != self._active_sched_key:
+                    self._active_sched_covered.add(occ_key)
+                    if e_at > self._active_sched_end:
+                        self._active_sched_end = e_at
+            if now >= self._active_sched_end:
                 log.info("예약 종료 시각 도달: 자동 중지")
-                self.cancel_schedule(keep_status=True)
+                self._finish_active_schedule()
                 self.stop_recording()
                 return
-        self.sched_status_var.set(schedule.format_schedule_status(sched, now))
+            self.sched_status_var.set(schedule.format_next_status(
+                self.schedule_rules, now,
+                active_end_at=self._active_sched_end,
+                active_label=self._active_sched_label,
+                done_keys=self._done_sched_keys,
+                default_hint=self._sched_hint,
+            ))
+            return
+
+        if self._prune_expired_once_rules(save=True):
+            self._refresh_schedule_ui()
+        nxt = schedule.next_upcoming(self.schedule_rules, now, done_keys=self._done_sched_keys)
+        if nxt is None:
+            return
+        rule, start_at, end_at, occ_key = nxt
+        if now >= start_at:
+            if self.recorder and self.recorder.running:
+                self._active_sched_key = occ_key
+                self._active_sched_end = end_at
+                self._active_sched_label = rule.label
+                self._active_sched_covered = {occ_key}
+            elif self.processing:
+                self.sched_status_var.set("예약 시각 도달: 이전 처리 완료 후 바로 시작합니다…")
+                return
+            else:
+                if self.start_recording(interactive=False):
+                    self._active_sched_key = occ_key
+                    self._active_sched_end = end_at
+                    self._active_sched_label = rule.label
+                    self._active_sched_covered = {occ_key}
+                    log.info("예약 녹음 자동 시작(종료 예정 %s, 규칙 %s)",
+                             end_at.isoformat(timespec="seconds"), rule.id)
+                else:
+                    self._done_sched_keys.add(occ_key)
+                    self._prune_expired_once_rules(save=True)
+                    self._refresh_schedule_ui()
+                    self.status.set("예약 녹음을 시작하지 못했습니다. 장치 선택을 확인해 주십시오.")
+                    return
+        self.sched_status_var.set(schedule.format_next_status(
+            self.schedule_rules, now,
+            active_end_at=self._active_sched_end,
+            active_label=self._active_sched_label,
+            done_keys=self._done_sched_keys,
+            default_hint=self._sched_hint,
+        ))
+        self.sched_status_label.configure(foreground="#0d47a1")
 
     # ------------------------------------------------------------ 녹음
     def start_recording(self, interactive: bool = True) -> bool:
@@ -640,8 +823,8 @@ class App:
     def stop_recording(self):
         if not self.recorder or not self.recorder.running:
             return
-        if self.schedule is not None and self.schedule.started:
-            self.cancel_schedule(keep_status=True)
+        if self._active_sched_end is not None:
+            self._finish_active_schedule()
         self.pause_btn.configure(text="❚❚ 일시정지", state="disabled")
         self.stop_btn.configure(state="disabled")
         bg = self.bg_transcriber
@@ -727,7 +910,7 @@ class App:
         if problems:
             self.rec_alarm.set("⚠ " + " ".join(problems.values()))
             if not self._alarm_shown:
-                self.alarm_label.grid(row=6, column=0, columnspan=5, sticky="we", padx=6, pady=4)
+                self.alarm_label.grid(row=9, column=0, columnspan=5, sticky="we", padx=6, pady=4)
                 self.root.title("⚠ 녹음 장치 문제 - 회의 녹음·기록")
                 try:
                     self.root.bell()
@@ -932,10 +1115,15 @@ class App:
                 self.recorder.stop()
             except Exception:
                 log.exception("끝낼 때 녹음 중지 오류")
-        elif self.schedule is not None:
-            if not messagebox.askyesno("끝내기", "녹음 예약이 걸려 있습니다. 예약을 취소하고 끝낼까요?"):
+        elif self._has_enabled_schedule():
+            n = sum(1 for r in self.schedule_rules if r.enabled)
+            if not messagebox.askyesno(
+                "끝내기",
+                f"활성화된 녹음 예약이 {n}건 있습니다.\n"
+                "프로그램을 끝내면 예약 녹음이 실행되지 않습니다(창을 최소화해 두면 예약이 유지됩니다).\n"
+                "그래도 끝낼까요?",
+            ):
                 return
-            self.schedule = None
         if self.processing:
             if not messagebox.askyesno("끝내기", "글로 옮기는 중입니다. 취소하고 끝낼까요?\n(녹음 파일은 남고, 나중에 '회의 폴더 다시 처리'로 할 수 있습니다)"):
                 return
@@ -944,9 +1132,9 @@ class App:
         self.root.destroy()
 
 
-def main() -> int:
+def main(minimized: bool = False) -> int:
     sysinfo.setup_logging()
-    log.info("시작: 버전 %s", __import__("mrec").__version__)
+    log.info("시작: 버전 %s (최소화=%s)", __import__("mrec").__version__, minimized)
     if os.name == "nt":
         try:  # 고해상도 화면에서 글자가 흐리지 않게
             import ctypes
@@ -955,6 +1143,6 @@ def main() -> int:
         except Exception:
             pass
     root = tk.Tk()
-    App(root)
+    App(root, minimized=minimized)
     root.mainloop()
     return 0

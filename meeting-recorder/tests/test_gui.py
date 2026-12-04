@@ -317,63 +317,110 @@ def test_gui_mic_toggle_before_and_during_recording(tmp_path, monkeypatch, tk_wi
             app.recorder.stop()
 
 
-def test_gui_scheduled_recording_auto_starts_and_stops(tmp_path, monkeypatch, tk_window):
-    """녹음 예약: 예약 걸기 → 절전 방지 → 시작 시각 자동 녹음 → 종료 시각 자동 중지."""
-    from datetime import datetime, timedelta
+def test_gui_scheduled_recording_once_and_recurring(tmp_path, monkeypatch, tk_window):
+    """녹음 예약: 1회·매주 반복 추가·저장·재시작 복원·자동 시작/중지·수동 중지 재시작 방지·자동실행 토글."""
+    from datetime import datetime
 
-    from mrec import sysinfo
+    from mrec import gui, sysinfo
     from mrec.devices import FakeBackend
 
     awake_calls = []
+    autostart_state = {"on": False}
     monkeypatch.setattr(sysinfo, "keep_awake", lambda on: awake_calls.append(bool(on)))
+    monkeypatch.setattr(sysinfo, "get_autostart", lambda: autostart_state["on"])
 
-    cur = [datetime(2026, 12, 3, 13, 58, 0)]
+    def fake_set_autostart(on: bool):
+        autostart_state["on"] = bool(on)
+        return True, ""
+
+    monkeypatch.setattr(sysinfo, "set_autostart", fake_set_autostart)
+
+    cur = [datetime(2026, 12, 3, 13, 58, 0)]  # 목요일(3)
     app = _app(tk_window, tmp_path, monkeypatch, FakeBackend)
     app._now = lambda: cur[0]
     try:
+        # 1) 1회 예약 추가 (14:00 ~ 14:05)
         app.sched_start_var.set("14:00")
         app.sched_end_var.set("14:05")
-        app.toggle_schedule()
-        assert app.schedule is not None and not app.schedule.started
-        assert app.sched_btn.cget("text") == "예약 취소"
-        assert str(app.sched_start_entry["state"]) == "disabled"
+        app.sched_label_var.set("임시 미팅")
+        app._set_weekdays_preset(())
+        app.add_schedule_rule()
+        assert len(app.schedule_rules) == 1
+        assert not app.schedule_rules[0].is_recurring
         assert awake_calls[-1] is True
+
+        # 2) 매주 평일 반복 예약 추가 (16:00 ~ 16:10)
+        app.sched_start_var.set("16:00")
+        app.sched_end_var.set("10분")
+        app.sched_label_var.set("정기 회의")
+        app._set_weekdays_preset((0, 1, 2, 3, 4))
+        app.add_schedule_rule()
+        assert len(app.schedule_rules) == 2
+        assert app.schedule_rules[1].is_recurring and app.schedule_rules[1].weekdays == (0, 1, 2, 3, 4)
 
         # 시작 시각 전: 녹음 안 함
         app._check_schedule()
         assert app.recorder is None
 
-        # 시작 시각 도달: 자동 녹음 시작
+        # 1회 예약 시작 시각 도달: 자동 녹음 시작
         cur[0] = datetime(2026, 12, 3, 14, 0, 1)
         app._check_schedule()
         assert app.recorder is not None and app.recorder.running
-        assert app.schedule is not None and app.schedule.started
         assert "예약 녹음 중" in app.sched_status_var.get()
         time.sleep(0.3)
 
-        # 종료 시각 도달: 자동 중지 + 예약 해제 + 파일 생성
+        # 1회 예약 종료 시각 도달: 자동 중지 + 1회 규칙 자동 정리 + 평일 반복 규칙 유지
         cur[0] = datetime(2026, 12, 3, 14, 5, 1)
         app._check_schedule()
         assert not app.recorder.running
-        assert app.schedule is None
-        assert app.sched_btn.cget("text") == "예약 걸기"
-        assert str(app.sched_start_entry["state"]) == "normal"
-        assert awake_calls[-1] is False
+        assert len(app.schedule_rules) == 1 and app.schedule_rules[0].is_recurring
+        assert awake_calls[-1] is True  # 평일 반복 규칙이 남아 있으므로 절전 방지 유지
         folders = list((tmp_path / "out").iterdir())
         assert len(folders) == 1
         assert (folders[0] / "스피커_상대방.wav").is_file()
 
-        # 예약 걸기 후 취소 확인
-        cur[0] = datetime(2026, 12, 3, 15, 0, 0)
-        app.sched_start_var.set("16:00")
-        app.sched_end_var.set("60분")
-        app.toggle_schedule()
-        assert app.schedule is not None and app.schedule.end_at == datetime(2026, 12, 3, 17, 0, 0)
-        app.toggle_schedule()
-        assert app.schedule is None and awake_calls[-1] is False
+        # 평일 반복 예약 시작 → 중간에 수동 중지 시 같은 시간대에 다시 자동 시작되지 않음
+        cur[0] = datetime(2026, 12, 3, 16, 0, 1)
+        app._check_schedule()
+        assert app.recorder is not None and app.recorder.running
+        time.sleep(0.2)
+        app.stop_recording()
+        assert not app.recorder.running
+        cur[0] = datetime(2026, 12, 3, 16, 2, 0)
+        app._check_schedule()
+        assert not app.recorder.running  # 재시작 안 함
+        assert "내일(금) 16:00" in app.sched_status_var.get()
+
+        # Windows 시작 시 자동 실행 체크박스 연동
+        app.autostart_var.set(True)
+        app.toggle_autostart()
+        assert autostart_state["on"] is True
+
+        # 켜기/끄기 → 모든 예약 꺼지면 절전 방지 해제
+        app.sched_list.selection_clear(0, "end")
+        app.sched_list.selection_set(0)
+        app.toggle_selected_schedule()
+        assert app.schedule_rules[0].enabled is False
+        assert awake_calls[-1] is False
+
+        # 설정 파일(settings.json)에 저장되어 재시작 시 그대로 복원되는지 확인
+        app.toggle_selected_schedule()  # 다시 켬
+        assert app.schedule_rules[0].enabled is True
+        app2 = gui.App(tk_window)
+        assert len(app2.schedule_rules) == 1
+        assert app2.schedule_rules[0].label == "정기 회의"
+        assert app2.schedule_rules[0].weekdays == (0, 1, 2, 3, 4)
+
+        # 삭제 확인
+        app2.sched_list.selection_clear(0, "end")
+        app2.sched_list.selection_set(0)
+        app2.delete_selected_schedule()
+        assert len(app2.schedule_rules) == 0
+        assert awake_calls[-1] is False
     finally:
         if app.recorder is not None and app.recorder.running:
             app.recorder.stop()
+
 
 
 
