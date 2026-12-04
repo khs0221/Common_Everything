@@ -14,6 +14,8 @@ const RECURRENCE_LABELS = {
 };
 
 let currentJoinMode = "id";
+let editingMeetingId = null;
+let cachedMeetings = [];
 
 function pad(n) {
   return String(n).padStart(2, "0");
@@ -60,6 +62,47 @@ function setEndDuration(minutes) {
   document.getElementById("endTime").value = toLocalInputValue(end);
 }
 
+function startEditMeeting(meetingId) {
+  const m = cachedMeetings.find((item) => item.id === meetingId);
+  if (!m) return;
+
+  editingMeetingId = m.id;
+  setJoinMode(m.joinMode || "id");
+  document.getElementById("title").value = m.title || "";
+  document.getElementById("meetingCode").value = m.meetingCode || "";
+  document.getElementById("passcode").value = m.passcode || "";
+  document.getElementById("url").value = m.url || "";
+  document.getElementById("startTime").value = m.startTime || "";
+  document.getElementById("endTime").value = m.endTime || "";
+  document.getElementById("cameraMode").value = m.cameraOn ? "on" : "off";
+  document.getElementById("micMode").value = m.micOn ? "on" : "off";
+  document.getElementById("joinEarly").value = String(m.joinEarlyMinutes ?? 1);
+  document.getElementById("recurrence").value = m.recurrence || "none";
+
+  document.getElementById("formHeading").textContent = "회의 예약 수정";
+  document.getElementById("btnSubmit").textContent = "수정 저장";
+  document.getElementById("btnCancelEdit").classList.remove("hidden");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function exitEditMode() {
+  editingMeetingId = null;
+  document.getElementById("title").value = "";
+  document.getElementById("meetingCode").value = "";
+  document.getElementById("passcode").value = "";
+  document.getElementById("url").value = "";
+  document.getElementById("endTime").value = "";
+  document.getElementById("cameraMode").value = "off";
+  document.getElementById("micMode").value = "off";
+  document.getElementById("joinEarly").value = "1";
+  document.getElementById("recurrence").value = "none";
+  setStartOffset(10);
+
+  document.getElementById("formHeading").textContent = "새 회의 예약";
+  document.getElementById("btnSubmit").textContent = "예약 등록";
+  document.getElementById("btnCancelEdit").classList.add("hidden");
+}
+
 async function sendMsg(msg) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(msg, (res) => resolve(res || {}));
@@ -70,6 +113,7 @@ async function renderState() {
   const state = await sendMsg({ type: "GET_STATE" });
   const meetings = state.meetings || [];
   const logs = state.logs || [];
+  cachedMeetings = meetings;
 
   const dot = document.getElementById("awakeDot");
   const text = document.getElementById("awakeText");
@@ -101,6 +145,7 @@ async function renderState() {
             : m.url;
         const mediaDisp = `카메라 ${m.cameraOn ? "ON" : "OFF"} · 마이크 ${m.micOn ? "ON" : "OFF"}`;
         const canJoin = ["scheduled", "failed", "completed"].includes(m.status);
+        const canEdit = m.status === "scheduled";
         const canLeave = ["joining", "joined"].includes(m.status);
 
         return `
@@ -114,6 +159,7 @@ async function renderState() {
             ${m.statusMessage ? `<div class="msg">${escapeHtml(m.statusMessage)}</div>` : ""}
             <div class="actions">
               ${canJoin ? `<button type="button" class="btn btn-success btn-sm" data-action="join" data-id="${escapeHtml(m.id)}">지금 입장</button>` : ""}
+              ${canEdit ? `<button type="button" class="btn btn-sm" data-action="edit" data-id="${escapeHtml(m.id)}">수정</button>` : ""}
               ${canLeave ? `<button type="button" class="btn btn-danger btn-sm" data-action="leave" data-id="${escapeHtml(m.id)}">퇴장</button>` : ""}
               <button type="button" class="btn btn-secondary btn-sm" data-action="delete" data-id="${escapeHtml(m.id)}">삭제</button>
             </div>
@@ -147,6 +193,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btnClearEnd").addEventListener("click", () => {
     document.getElementById("endTime").value = "";
   });
+  document.getElementById("btnCancelEdit").addEventListener("click", exitEditMode);
   document.getElementById("btnRefresh").addEventListener("click", renderState);
 
   document.querySelectorAll("[data-start-offset]").forEach((btn) => {
@@ -165,28 +212,31 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    await sendMsg({
-      type: "ADD_MEETING",
-      payload: {
-        title: document.getElementById("title").value,
-        joinMode: currentJoinMode,
-        meetingCode: currentJoinMode === "id" ? document.getElementById("meetingCode").value : "",
-        passcode: currentJoinMode === "id" ? document.getElementById("passcode").value : "",
-        url: currentJoinMode === "url" ? document.getElementById("url").value : "",
-        cameraOn: document.getElementById("cameraMode").value === "on",
-        micOn: document.getElementById("micMode").value === "on",
-        startTime,
-        endTime,
-        joinEarlyMinutes: Number(document.getElementById("joinEarly").value),
-        recurrence: document.getElementById("recurrence").value
-      }
-    });
+    const payload = {
+      title: document.getElementById("title").value,
+      joinMode: currentJoinMode,
+      meetingCode: currentJoinMode === "id" ? document.getElementById("meetingCode").value : "",
+      passcode: currentJoinMode === "id" ? document.getElementById("passcode").value : "",
+      url: currentJoinMode === "url" ? document.getElementById("url").value : "",
+      cameraOn: document.getElementById("cameraMode").value === "on",
+      micOn: document.getElementById("micMode").value === "on",
+      startTime,
+      endTime,
+      joinEarlyMinutes: Number(document.getElementById("joinEarly").value),
+      recurrence: document.getElementById("recurrence").value
+    };
 
-    document.getElementById("title").value = "";
-    document.getElementById("meetingCode").value = "";
-    document.getElementById("passcode").value = "";
-    document.getElementById("url").value = "";
-    document.getElementById("endTime").value = "";
+    if (editingMeetingId) {
+      await sendMsg({ type: "UPDATE_MEETING", meetingId: editingMeetingId, payload });
+      exitEditMode();
+    } else {
+      await sendMsg({ type: "ADD_MEETING", payload });
+      document.getElementById("title").value = "";
+      document.getElementById("meetingCode").value = "";
+      document.getElementById("passcode").value = "";
+      document.getElementById("url").value = "";
+      document.getElementById("endTime").value = "";
+    }
     await renderState();
   });
 
@@ -196,11 +246,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const action = btn.dataset.action;
     const meetingId = btn.dataset.id;
 
-    if (action === "join") {
+    if (action === "edit") {
+      startEditMeeting(meetingId);
+      return;
+    } else if (action === "join") {
       await sendMsg({ type: "JOIN_NOW", meetingId });
     } else if (action === "leave") {
       await sendMsg({ type: "LEAVE_NOW", meetingId });
     } else if (action === "delete") {
+      if (editingMeetingId === meetingId) exitEditMode();
       await sendMsg({ type: "DELETE_MEETING", meetingId });
     }
     await renderState();

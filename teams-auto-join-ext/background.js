@@ -357,6 +357,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === "UPDATE_MEETING") {
+      const { meetings } = await getStore();
+      const target = meetings.find((m) => m.id === msg.meetingId);
+      if (!target) {
+        sendResponse({ ok: false, error: "수정할 회의를 찾을 수 없습니다." });
+        return;
+      }
+      target.title = msg.payload.title.trim();
+      target.joinMode = msg.payload.joinMode || "id";
+      target.meetingCode = (msg.payload.meetingCode || "").trim();
+      target.passcode = (msg.payload.passcode || "").trim();
+      target.url = (msg.payload.url || "").trim();
+      target.cameraOn = Boolean(msg.payload.cameraOn);
+      target.micOn = Boolean(msg.payload.micOn);
+      target.startTime = msg.payload.startTime;
+      target.endTime = msg.payload.endTime || null;
+      target.joinEarlyMinutes = Number(msg.payload.joinEarlyMinutes ?? 1);
+      target.recurrence = msg.payload.recurrence || "none";
+      target.status = "scheduled";
+      target.statusMessage = "예약 수정됨";
+
+      await saveMeetings(meetings);
+      await scheduleAlarmsForMeeting(target);
+      await addLog("INFO", `회의 예약 수정: [${target.title}] (${target.startTime.replace("T", " ")})`);
+      sendResponse({ ok: true, meeting: target });
+      return;
+    }
+
     if (msg.type === "DELETE_MEETING") {
       const { meetings } = await getStore();
       const target = meetings.find((m) => m.id === msg.meetingId);
