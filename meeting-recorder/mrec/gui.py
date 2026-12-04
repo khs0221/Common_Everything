@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import models, paths, pipeline, sysinfo
+from . import models, paths, pipeline, schedule, sysinfo
 from .devices import DeviceInfo, check_device, check_text, default_backend
 from .recorder import LOOP_FILE, MIC_FILE, Recorder, new_meeting_folder
 
@@ -101,6 +101,8 @@ class App:
         self.processing = False
         self.bg_transcriber = None
         self._stopping_bg = None
+        self.schedule: schedule.RecordingSchedule | None = None
+        self._now = datetime.now
         self.cancel_flag = threading.Event()
         self.silent_since = {"mic": None, "loop": None}
         self.last_devices: dict = {}
@@ -161,9 +163,28 @@ class App:
         ttk.Label(f, text="상대방(스피커)").grid(row=2, column=0, sticky="w", padx=6)
         self.loop_bar = ttk.Progressbar(f, maximum=100, length=300)
         self.loop_bar.grid(row=2, column=1, columnspan=4, sticky="we", padx=6, pady=2)
+        # 간단형 녹음 예약(시작 시각 ~ 종료 시각/분)
+        sf = ttk.Frame(f)
+        sf.grid(row=3, column=0, columnspan=5, sticky="we", padx=6, pady=(6, 2))
+        def_s, def_e = schedule.default_schedule_inputs(self._now())
+        ttk.Label(sf, text="녹음 예약").pack(side="left")
+        ttk.Label(sf, text="시작").pack(side="left", padx=(10, 4))
+        self.sched_start_var = tk.StringVar(value=def_s)
+        self.sched_start_entry = ttk.Entry(sf, textvariable=self.sched_start_var, width=8)
+        self.sched_start_entry.pack(side="left")
+        ttk.Label(sf, text="~ 종료").pack(side="left", padx=(8, 4))
+        self.sched_end_var = tk.StringVar(value=def_e)
+        self.sched_end_entry = ttk.Entry(sf, textvariable=self.sched_end_var, width=8)
+        self.sched_end_entry.pack(side="left")
+        self.sched_btn = ttk.Button(sf, text="예약 걸기", command=self.toggle_schedule)
+        self.sched_btn.pack(side="left", padx=(10, 0))
+        self._sched_hint = "예: 14:00 ~ 15:00 또는 종료에 '60분' 입력 (대기 중 절전 방지 · Win+L 잠금에서도 구동)"
+        self.sched_status_var = tk.StringVar(value=self._sched_hint)
+        self.sched_status_label = ttk.Label(f, textvariable=self.sched_status_var, foreground="#555", wraplength=520)
+        self.sched_status_label.grid(row=4, column=0, columnspan=5, sticky="w", padx=6)
         self.rec_warn = tk.StringVar(value="")
         ttk.Label(f, textvariable=self.rec_warn, foreground="#b35c00", wraplength=520).grid(
-            row=3, column=0, columnspan=5, sticky="w", padx=6)
+            row=5, column=0, columnspan=5, sticky="w", padx=6)
         # 장치 끊김 등 지금 녹음에 문제가 있을 때 띄우는 빨간 경고
         self.rec_alarm = tk.StringVar(value="")
         self.alarm_label = tk.Label(f, textvariable=self.rec_alarm, fg="white", bg="#c62828",
@@ -456,24 +477,108 @@ class App:
             messagebox.showwarning("마이크 켜기",
                                    f"마이크를 열지 못했습니다. 상대방 소리 녹음은 계속됩니다.\n\n{err}")
 
+    # ------------------------------------------------------------ 녹음 예약
+    def _update_keep_awake(self):
+        busy = bool((self.recorder and self.recorder.running) or self.processing or self.schedule is not None)
+        sysinfo.keep_awake(busy)
+
+    def toggle_schedule(self):
+        if self.schedule is not None:
+            self.cancel_schedule()
+            return
+        now = self._now()
+        try:
+            sched = schedule.parse_schedule(self.sched_start_var.get(), self.sched_end_var.get(), now)
+        except ValueError as e:
+            messagebox.showwarning("녹음 예약", str(e))
+            return
+        if self.recorder and self.recorder.running:
+            sched.started = True
+        self.schedule = sched
+        self.sched_start_entry.configure(state="disabled")
+        self.sched_end_entry.configure(state="disabled")
+        self.sched_btn.configure(text="예약 취소")
+        self.sched_status_label.configure(foreground="#0d47a1")
+        st = schedule.format_schedule_status(sched, now)
+        self.sched_status_var.set(st)
+        self.status.set(st)
+        self._update_keep_awake()
+        log.info("녹음 예약 설정: %s ~ %s", sched.start_at.isoformat(timespec="seconds"),
+                 sched.end_at.isoformat(timespec="seconds"))
+
+    def cancel_schedule(self, keep_status: bool = False):
+        was_active = self.schedule is not None
+        self.schedule = None
+        self.sched_start_entry.configure(state="normal")
+        self.sched_end_entry.configure(state="normal")
+        self.sched_btn.configure(text="예약 걸기")
+        self.sched_status_label.configure(foreground="#555")
+        self.sched_status_var.set(self._sched_hint)
+        self._update_keep_awake()
+        if was_active and not keep_status:
+            self.status.set("녹음 예약을 취소했습니다.")
+            log.info("녹음 예약 취소")
+
+    def _check_schedule(self):
+        sched = self.schedule
+        if sched is None:
+            return
+        now = self._now()
+        if not sched.started:
+            if now >= sched.end_at:
+                log.warning("녹음 예약 시간 경과로 해제")
+                self.cancel_schedule(keep_status=True)
+                self.status.set("예약 종료 시각이 지나 녹음 예약을 해제했습니다.")
+                return
+            if now >= sched.start_at:
+                if self.recorder and self.recorder.running:
+                    sched.started = True
+                elif self.processing:
+                    self.sched_status_var.set("예약 시각 도달: 이전 처리 완료 후 바로 시작합니다…")
+                    return
+                else:
+                    if self.start_recording(interactive=False):
+                        sched.started = True
+                        log.info("예약 녹음 자동 시작(종료 예정 %s)", sched.end_at.isoformat(timespec="seconds"))
+                    else:
+                        self.cancel_schedule(keep_status=True)
+                        self.status.set("예약 녹음을 시작하지 못했습니다. 장치 선택을 확인해 주십시오.")
+                        return
+        else:
+            if not (self.recorder and self.recorder.running):
+                self.cancel_schedule(keep_status=True)
+                return
+            if now >= sched.end_at:
+                log.info("예약 종료 시각 도달: 자동 중지")
+                self.cancel_schedule(keep_status=True)
+                self.stop_recording()
+                return
+        self.sched_status_var.set(schedule.format_schedule_status(sched, now))
+
     # ------------------------------------------------------------ 녹음
-    def start_recording(self):
+    def start_recording(self, interactive: bool = True) -> bool:
         if self.processing:
-            messagebox.showinfo("녹음", "글로 옮기는 중입니다. 끝난 뒤(또는 취소 후) 녹음해 주십시오.")
-            return
+            if interactive:
+                messagebox.showinfo("녹음", "글로 옮기는 중입니다. 끝난 뒤(또는 취소 후) 녹음해 주십시오.")
+            return False
         if self.backend is None and not self._init_backend():
-            messagebox.showerror("녹음 시작", "소리 장치 기능을 시작하지 못했습니다.\n"
-                                 "창의 [오류 내용 복사]로 내용을 복사해 담당자에게 보내 주십시오.")
-            return
+            if interactive:
+                messagebox.showerror("녹음 시작", "소리 장치 기능을 시작하지 못했습니다.\n"
+                                     "창의 [오류 내용 복사]로 내용을 복사해 담당자에게 보내 주십시오.")
+            return False
         use_mic = bool(self.use_mic_var.get())
         mic_id = self._selected(self.mic_cb, self.mics)
         spk_id = self._selected(self.spk_cb, self.spks)
         try:
             self.out_dir.mkdir(parents=True, exist_ok=True)
             free_gb = shutil.disk_usage(self.out_dir).free / 1e9
-            if free_gb < 1.0 and not messagebox.askyesno(
-                    "저장 공간", f"남은 공간이 {free_gb:.1f}GB 입니다(1시간에 약 0.25GB). 그래도 녹음할까요?"):
-                return
+            if free_gb < 1.0:
+                if interactive:
+                    if not messagebox.askyesno(
+                            "저장 공간", f"남은 공간이 {free_gb:.1f}GB 입니다(1시간에 약 0.25GB). 그래도 녹음할까요?"):
+                        return False
+                else:
+                    log.warning("예약 녹음 시작 시 저장 공간 부족 경고: %.1fGB", free_gb)
             self.recorder = Recorder(self.backend)
             folder = self.recorder.start(self.out_dir, mic_id, spk_id, use_mic=use_mic)
         except Exception as e:
@@ -481,14 +586,15 @@ class App:
             self.recorder = None
             self._show_device_error("녹음을 시작하지 못했습니다. 장치 선택을 '자동'으로 바꾸거나 [장치 새로고침] 후 "
                                     "다시 시도해 주십시오.", "녹음 시작", _exc_text(e))
-            messagebox.showerror("녹음 시작", f"녹음을 시작하지 못했습니다.\n장치 선택을 확인해 주십시오.\n\n{e}")
-            return
+            if interactive:
+                messagebox.showerror("녹음 시작", f"녹음을 시작하지 못했습니다.\n장치 선택을 확인해 주십시오.\n\n{e}")
+            return False
         self.settings.update({"mic_id": mic_id, "speaker_id": spk_id, "use_mic": use_mic,
                               "bg_transcribe": bool(self.bg_transcribe_var.get())})  # None = 자동
         paths.save_settings(self.settings)
         if self.backend_error is None:
             self._hide_device_error()
-        sysinfo.keep_awake(True)
+        self._update_keep_awake()
         self.last_folder = folder
         self.silent_since = {"mic": time.monotonic() if use_mic else None, "loop": time.monotonic()}
         self.start_btn.configure(state="disabled")
@@ -513,6 +619,7 @@ class App:
                 paused=lambda: bool(rec_ref and rec_ref.paused))
             self.bg_transcriber.start()
         self.status.set(self._recording_status_text())
+        return True
 
     def toggle_pause(self):
         if not self.recorder or not self.recorder.running:
@@ -533,6 +640,8 @@ class App:
     def stop_recording(self):
         if not self.recorder or not self.recorder.running:
             return
+        if self.schedule is not None and self.schedule.started:
+            self.cancel_schedule(keep_status=True)
         self.pause_btn.configure(text="❚❚ 일시정지", state="disabled")
         self.stop_btn.configure(state="disabled")
         bg = self.bg_transcriber
@@ -549,7 +658,7 @@ class App:
             log.exception("녹음 중지 오류")
             messagebox.showerror("녹음 중지", f"녹음을 멈추는 중 오류가 났습니다.\n{e}")
             res = None
-        sysinfo.keep_awake(False)
+        self._update_keep_awake()
         self.start_btn.configure(state="normal")
         self.spk_cb.configure(state="readonly")
         self.mic_toggle_btn.configure(state="normal")
@@ -581,6 +690,7 @@ class App:
             self._start_job(job, bg_waiter=bg)
 
     def _tick(self):
+        self._check_schedule()
         rec = self.recorder
         if rec and rec.running:
             self.elapsed_var.set(fmt_elapsed(rec.elapsed()))
@@ -617,7 +727,7 @@ class App:
         if problems:
             self.rec_alarm.set("⚠ " + " ".join(problems.values()))
             if not self._alarm_shown:
-                self.alarm_label.grid(row=4, column=0, columnspan=5, sticky="we", padx=6, pady=4)
+                self.alarm_label.grid(row=6, column=0, columnspan=5, sticky="we", padx=6, pady=4)
                 self.root.title("⚠ 녹음 장치 문제 - 회의 녹음·기록")
                 try:
                     self.root.bell()
@@ -753,7 +863,7 @@ class App:
 
     def _job_done(self, res, err):
         self.processing = False
-        sysinfo.keep_awake(False)
+        self._update_keep_awake()
         self.cancel_btn.configure(state="disabled")
         for w in (self.reproc_btn, self.file_btn, self.start_btn, self.open_btn):
             w.configure(state="normal")
@@ -822,6 +932,10 @@ class App:
                 self.recorder.stop()
             except Exception:
                 log.exception("끝낼 때 녹음 중지 오류")
+        elif self.schedule is not None:
+            if not messagebox.askyesno("끝내기", "녹음 예약이 걸려 있습니다. 예약을 취소하고 끝낼까요?"):
+                return
+            self.schedule = None
         if self.processing:
             if not messagebox.askyesno("끝내기", "글로 옮기는 중입니다. 취소하고 끝낼까요?\n(녹음 파일은 남고, 나중에 '회의 폴더 다시 처리'로 할 수 있습니다)"):
                 return
