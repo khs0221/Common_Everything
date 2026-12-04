@@ -1,4 +1,4 @@
-const JOIN_BY_ID_URL = "https://www.microsoft.com/en-us/microsoft-teams/join-a-meeting";
+const TEAMS_APP_URL = "https://teams.cloud.microsoft/";
 const AUTO_JOIN_TTL_MS = 5 * 60 * 1000; // 5 minutes window for auto-join flow
 
 function nowStr() {
@@ -121,8 +121,20 @@ function buildNextRecurrence(meeting) {
     status: "scheduled",
     statusMessage: "반복 회의 자동 예약됨",
     tabId: null,
+    reusedTab: false,
     createdAt: nowStr()
   };
+}
+
+async function findExistingTeamsTab() {
+  const tabs = await chrome.tabs.query({
+    url: [
+      "https://teams.cloud.microsoft/*",
+      "https://teams.microsoft.com/*",
+      "https://teams.live.com/*"
+    ]
+  });
+  return tabs.length > 0 ? tabs[0] : null;
 }
 
 async function triggerJoin(meetingId, isManual = false) {
@@ -145,8 +157,6 @@ async function triggerJoin(meetingId, isManual = false) {
     }
   }
 
-  const targetUrl = meeting.joinMode === "id" ? JOIN_BY_ID_URL : meeting.url;
-
   const activeAutoJoin = {
     meetingId: meeting.id,
     title: meeting.title,
@@ -160,17 +170,33 @@ async function triggerJoin(meetingId, isManual = false) {
 
   await chrome.storage.local.set({ activeAutoJoin });
 
-  const tab = await chrome.tabs.create({ url: targetUrl, active: true });
-  meeting.tabId = tab.id;
+  let tab = null;
+  let reusedTab = false;
+
+  if (meeting.joinMode === "id") {
+    const existing = await findExistingTeamsTab();
+    if (existing) {
+      tab = await chrome.tabs.update(existing.id, { active: true });
+      if (existing.windowId) {
+        chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
+      }
+      reusedTab = true;
+      // Trigger content script directly in the already-open Teams tab
+      chrome.tabs.sendMessage(existing.id, { type: "START_AUTO_JOIN" }).catch(() => {});
+      await addLog("INFO", `[${meeting.title}] 열려 있는 Teams 탭에서 'ID로 참가' 시작 (${meeting.meetingCode})`);
+    } else {
+      tab = await chrome.tabs.create({ url: TEAMS_APP_URL, active: true });
+      await addLog("INFO", `[${meeting.title}] Teams(${TEAMS_APP_URL}) 탭을 열어 'ID로 참가' 시작`);
+    }
+  } else {
+    tab = await chrome.tabs.create({ url: meeting.url, active: true });
+    await addLog("INFO", `[${meeting.title}] 회의 링크 입장 탭 오픈`);
+  }
+
+  meeting.tabId = tab ? tab.id : null;
+  meeting.reusedTab = reusedTab;
   await saveMeetings(meetings);
   await scheduleAlarmsForMeeting(meeting);
-
-  await addLog(
-    "INFO",
-    meeting.joinMode === "id"
-      ? `[${meeting.title}] 회의 ID(${meeting.meetingCode}) 입장 탭 오픈`
-      : `[${meeting.title}] 회의 링크 입장 탭 오픈`
-  );
 
   return { ok: true };
 }
@@ -181,6 +207,7 @@ async function triggerLeave(meetingId, reason = "회의에서 퇴장했습니다
   if (!meeting) return { ok: false, error: "회의를 찾을 수 없습니다." };
 
   const tabId = meeting.tabId;
+  const reusedTab = Boolean(meeting.reusedTab);
   meeting.status = "completed";
   meeting.statusMessage = reason;
   meeting.tabId = null;
@@ -192,9 +219,11 @@ async function triggerLeave(meetingId, reason = "회의에서 퇴장했습니다
     try {
       await chrome.tabs.sendMessage(tabId, { type: "LEAVE_MEETING" });
     } catch (_) {}
-    setTimeout(() => {
-      chrome.tabs.remove(tabId).catch(() => {});
-    }, 1200);
+    if (!reusedTab) {
+      setTimeout(() => {
+        chrome.tabs.remove(tabId).catch(() => {});
+      }, 1200);
+    }
   }
 
   await addLog("INFO", `[${meeting.title}] ${reason}`);
