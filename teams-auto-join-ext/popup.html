@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>Teams 자동 회의 참석</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --info: #38bdf8;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      width: 410px;
+      max-height: 600px;
+      overflow-y: auto;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .wrap { padding: 14px; }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--success); }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      background: #0f172a;
+      padding: 3px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+
+    .mode-tab {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      border-radius: 5px;
+      padding: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mode-tab.active {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .form-group { margin-bottom: 8px; }
+
+    label {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+
+    input, select {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 12px;
+    }
+
+    input:focus, select:focus {
+      outline: 2px solid var(--primary);
+      border-color: transparent;
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .quick-row {
+      display: flex;
+      gap: 5px;
+      margin-top: 4px;
+      flex-wrap: wrap;
+    }
+
+    .quick-btn {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 5px;
+      padding: 2px 7px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .quick-btn:hover { background: #334155; color: var(--text); }
+
+    button.btn {
+      border: none;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: var(--primary);
+    }
+    button.btn:hover { background: var(--primary-hover); }
+    button.btn-sm { padding: 4px 8px; font-size: 11px; }
+    button.btn-success { background: #16a34a; }
+    button.btn-danger { background: #dc2626; }
+    button.btn-secondary { background: #334155; color: var(--text); }
+
+    .hidden { display: none; }
+
+    .meeting-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .meeting-item {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .meeting-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .meeting-title { font-weight: 700; font-size: 13px; }
+
+    .badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .badge-scheduled { background: rgba(56, 189, 248, 0.16); color: var(--info); }
+    .badge-joining { background: rgba(245, 158, 11, 0.18); color: var(--warning); }
+    .badge-joined { background: rgba(34, 197, 94, 0.18); color: var(--success); }
+    .badge-completed { background: rgba(148, 163, 184, 0.18); color: var(--muted); }
+    .badge-failed { background: rgba(239, 68, 68, 0.18); color: var(--danger); }
+
+    .meta { font-size: 11px; color: var(--muted); }
+    .target {
+      font-size: 11px;
+      color: #64748b;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .msg {
+      font-size: 11px;
+      color: #cbd5e1;
+      background: #1e293b;
+      padding: 4px 7px;
+      border-radius: 5px;
+    }
+    .actions { display: flex; gap: 6px; margin-top: 2px; }
+
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 16px 8px;
+      font-size: 12px;
+    }
+
+    .log-list {
+      max-height: 120px;
+      overflow-y: auto;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+    }
+    .log-row { padding: 2px 0; border-bottom: 1px solid rgba(51, 65, 85, 0.35); }
+    .log-row:last-child { border-bottom: none; }
+    .log-INFO { color: #38bdf8; }
+    .log-WARN { color: #f59e0b; }
+    .log-ERROR { color: #ef4444; }
+
+    .tip {
+      font-size: 11px;
+      color: #cbd5e1;
+      background: rgba(99, 102, 241, 0.12);
+      border: 1px solid rgba(99, 102, 241, 0.3);
+      border-radius: 7px;
+      padding: 7px 9px;
+      margin-bottom: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Teams 자동 회의 참석</h1>
+      <span class="pill" id="awakePill">
+        <span class="dot" id="awakeDot"></span>
+        <span id="awakeText">대기 중</span>
+      </span>
+    </header>
+
+    <div class="tip">
+      현재 Chrome에 로그인된 Teams 계정을 그대로 사용합니다. (예약이 있으면 <strong>Win+L 화면 잠금</strong> 시 PC 절전을 자동 방지합니다.)
+    </div>
+
+    <section class="card">
+      <h2>새 회의 예약</h2>
+      <form id="meetingForm">
+        <div class="mode-tabs">
+          <button type="button" id="tabId" class="mode-tab active">회의 ID + 비밀번호</button>
+          <button type="button" id="tabUrl" class="mode-tab">회의 링크 (URL)</button>
+        </div>
+
+        <div class="form-group">
+          <label for="title">회의 이름</label>
+          <input id="title" type="text" placeholder="예: 주간 팀 미팅" required />
+        </div>
+
+        <div id="idFields">
+          <div class="row-2">
+            <div class="form-group">
+              <label for="meetingCode">회의 ID</label>
+              <input id="meetingCode" type="text" placeholder="412 345 678 901" required />
+            </div>
+            <div class="form-group">
+              <label for="passcode">비밀번호 (암호)</label>
+              <input id="passcode" type="text" placeholder="Ab3xYz" />
+            </div>
+          </div>
+        </div>
+
+        <div id="urlFields" class="hidden">
+          <div class="form-group">
+            <label for="url">Teams 회의 링크 (URL)</label>
+            <input id="url" type="url" placeholder="https://teams.microsoft.com/l/meetup-join/..." />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="startTime">회의 시작 시간</label>
+          <input id="startTime" type="datetime-local" required />
+          <div class="quick-row">
+            <button type="button" class="quick-btn" data-start-offset="2">+2분 (테스트)</button>
+            <button type="button" class="quick-btn" data-start-offset="10">+10분</button>
+            <button type="button" class="quick-btn" id="btnNextHour">다음 정각</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="endTime">자동 퇴장 시간 (선택)</label>
+          <input id="endTime" type="datetime-local" />
+          <div class="quick-row">
+            <button type="button" class="quick-btn" data-end-dur="30">+30분</button>
+            <button type="button" class="quick-btn" data-end-dur="60">+1시간</button>
+            <button type="button" class="quick-btn" id="btnClearEnd">지정 안 함</button>
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="form-group">
+            <label for="joinEarly">미리 입장</label>
+            <select id="joinEarly">
+              <option value="0">정각 (0분 전)</option>
+              <option value="1" selected>1분 전</option>
+              <option value="2">2분 전</option>
+              <option value="5">5분 전</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="recurrence">반복</label>
+            <select id="recurrence">
+              <option value="none" selected>1회만</option>
+              <option value="daily">매일</option>
+              <option value="weekdays">평일 (월~금)</option>
+              <option value="weekly">매주</option>
+            </select>
+          </div>
+        </div>
+
+        <button type="submit" class="btn" style="width: 100%; margin-top: 4px;">예약 등록</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>예약된 회의 목록</span>
+        <button type="button" id="btnRefresh" class="btn btn-secondary btn-sm">새로고침</button>
+      </h2>
+      <div id="meetingList" class="meeting-list">
+        <div class="empty">불러오는 중...</div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom: 0;">
+      <h2>최근 동작 로그</h2>
+      <div id="logList" class="log-list">
+        <div class="empty" style="padding: 6px;">로그 없음</div>
+      </div>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

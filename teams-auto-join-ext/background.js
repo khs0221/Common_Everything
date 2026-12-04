@@ -1,0 +1,361 @@
+const JOIN_BY_ID_URL = "https://www.microsoft.com/en-us/microsoft-teams/join-a-meeting";
+const AUTO_JOIN_TTL_MS = 5 * 60 * 1000; // 5 minutes window for auto-join flow
+
+function nowStr() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function toLocalIsoMinute(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+async function getStore() {
+  const data = await chrome.storage.local.get(["meetings", "logs", "activeAutoJoin"]);
+  return {
+    meetings: Array.isArray(data.meetings) ? data.meetings : [],
+    logs: Array.isArray(data.logs) ? data.logs : [],
+    activeAutoJoin: data.activeAutoJoin || null
+  };
+}
+
+async function addLog(level, message) {
+  const { logs } = await getStore();
+  logs.unshift({ time: nowStr(), level, message });
+  if (logs.length > 80) logs.length = 80;
+  await chrome.storage.local.set({ logs });
+}
+
+async function syncKeepAwake(meetings) {
+  const hasActive = meetings.some((m) =>
+    ["scheduled", "joining", "joined"].includes(m.status)
+  );
+  try {
+    if (hasActive) {
+      chrome.power.requestKeepAwake("system");
+    } else {
+      chrome.power.releaseKeepAwake();
+    }
+  } catch (_) {}
+}
+
+async function saveMeetings(meetings) {
+  await chrome.storage.local.set({ meetings });
+  await syncKeepAwake(meetings);
+}
+
+async function scheduleAlarmsForMeeting(meeting) {
+  await chrome.alarms.clear(`join_${meeting.id}`);
+  await chrome.alarms.clear(`leave_${meeting.id}`);
+
+  if (meeting.status === "scheduled") {
+    const startMs = new Date(meeting.startTime).getTime();
+    const earlyMs = (Number(meeting.joinEarlyMinutes) || 0) * 60 * 1000;
+    const triggerMs = startMs - earlyMs;
+    const now = Date.now();
+    if (!Number.isNaN(triggerMs)) {
+      chrome.alarms.create(`join_${meeting.id}`, {
+        when: Math.max(triggerMs, now + 1500)
+      });
+    }
+  }
+
+  if (meeting.endTime && ["scheduled", "joining", "joined"].includes(meeting.status)) {
+    const endMs = new Date(meeting.endTime).getTime();
+    if (!Number.isNaN(endMs) && endMs > Date.now()) {
+      chrome.alarms.create(`leave_${meeting.id}`, { when: endMs });
+    }
+  }
+}
+
+async function rebuildAllAlarms() {
+  const { meetings } = await getStore();
+  await chrome.alarms.clearAll();
+  for (const m of meetings) {
+    if (["scheduled", "joining", "joined"].includes(m.status)) {
+      await scheduleAlarmsForMeeting(m);
+    }
+  }
+  await syncKeepAwake(meetings);
+}
+
+function buildNextRecurrence(meeting) {
+  if (!meeting.recurrence || meeting.recurrence === "none") return null;
+  const start = new Date(meeting.startTime);
+  if (Number.isNaN(start.getTime())) return null;
+
+  let addDays = 0;
+  if (meeting.recurrence === "daily") {
+    addDays = 1;
+  } else if (meeting.recurrence === "weekly") {
+    addDays = 7;
+  } else if (meeting.recurrence === "weekdays") {
+    const day = start.getDay(); // 0=Sun, 5=Fri, 6=Sat
+    addDays = day === 5 ? 3 : day === 6 ? 2 : 1;
+  } else {
+    return null;
+  }
+
+  const nextStart = new Date(start.getTime() + addDays * 86400000);
+  let nextEnd = null;
+  if (meeting.endTime) {
+    const end = new Date(meeting.endTime);
+    if (!Number.isNaN(end.getTime())) {
+      nextEnd = toLocalIsoMinute(new Date(end.getTime() + addDays * 86400000));
+    }
+  }
+
+  return {
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    title: meeting.title,
+    joinMode: meeting.joinMode,
+    meetingCode: meeting.meetingCode || "",
+    passcode: meeting.passcode || "",
+    url: meeting.url || "",
+    startTime: toLocalIsoMinute(nextStart),
+    endTime: nextEnd,
+    joinEarlyMinutes: meeting.joinEarlyMinutes,
+    recurrence: meeting.recurrence,
+    status: "scheduled",
+    statusMessage: "반복 회의 자동 예약됨",
+    tabId: null,
+    createdAt: nowStr()
+  };
+}
+
+async function triggerJoin(meetingId, isManual = false) {
+  const { meetings } = await getStore();
+  const idx = meetings.findIndex((m) => m.id === meetingId);
+  if (idx === -1) return { ok: false, error: "회의를 찾을 수 없습니다." };
+
+  const meeting = meetings[idx];
+  meeting.status = "joining";
+  meeting.statusMessage = isManual
+    ? "수동 즉시 입장 진행 중..."
+    : "예약 시간이 되어 자동 입장 중...";
+
+  if (!isManual) {
+    const nextItem = buildNextRecurrence(meeting);
+    if (nextItem) {
+      meetings.push(nextItem);
+      await scheduleAlarmsForMeeting(nextItem);
+      await addLog("INFO", `[${meeting.title}] 다음 반복 회의 자동 예약 (${nextItem.startTime.replace("T", " ")})`);
+    }
+  }
+
+  const targetUrl = meeting.joinMode === "id" ? JOIN_BY_ID_URL : meeting.url;
+
+  const activeAutoJoin = {
+    meetingId: meeting.id,
+    title: meeting.title,
+    joinMode: meeting.joinMode,
+    meetingCode: meeting.meetingCode || "",
+    passcode: meeting.passcode || "",
+    url: meeting.url || "",
+    idSubmitted: false,
+    expiresAt: Date.now() + AUTO_JOIN_TTL_MS
+  };
+
+  await chrome.storage.local.set({ activeAutoJoin });
+
+  const tab = await chrome.tabs.create({ url: targetUrl, active: true });
+  meeting.tabId = tab.id;
+  await saveMeetings(meetings);
+  await scheduleAlarmsForMeeting(meeting);
+
+  await addLog(
+    "INFO",
+    meeting.joinMode === "id"
+      ? `[${meeting.title}] 회의 ID(${meeting.meetingCode}) 입장 탭 오픈`
+      : `[${meeting.title}] 회의 링크 입장 탭 오픈`
+  );
+
+  return { ok: true };
+}
+
+async function triggerLeave(meetingId, reason = "회의에서 퇴장했습니다.") {
+  const { meetings } = await getStore();
+  const meeting = meetings.find((m) => m.id === meetingId);
+  if (!meeting) return { ok: false, error: "회의를 찾을 수 없습니다." };
+
+  const tabId = meeting.tabId;
+  meeting.status = "completed";
+  meeting.statusMessage = reason;
+  meeting.tabId = null;
+
+  await chrome.alarms.clear(`leave_${meeting.id}`);
+  await saveMeetings(meetings);
+
+  if (tabId) {
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: "LEAVE_MEETING" });
+    } catch (_) {}
+    setTimeout(() => {
+      chrome.tabs.remove(tabId).catch(() => {});
+    }, 1200);
+  }
+
+  await addLog("INFO", `[${meeting.title}] ${reason}`);
+  return { ok: true };
+}
+
+// ------------------------------------------------------------------
+// Chrome Event Listeners
+// ------------------------------------------------------------------
+
+chrome.runtime.onInstalled.addListener(() => {
+  rebuildAllAlarms();
+  addLog("INFO", "Teams 자동 회의 참석 확장프로그램이 준비되었습니다.");
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  rebuildAllAlarms();
+});
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name.startsWith("join_")) {
+    const meetingId = alarm.name.slice(5);
+    const { meetings } = await getStore();
+    const meeting = meetings.find((m) => m.id === meetingId);
+    if (meeting && meeting.status === "scheduled") {
+      await triggerJoin(meetingId, false);
+    }
+  } else if (alarm.name.startsWith("leave_")) {
+    const meetingId = alarm.name.slice(6);
+    const { meetings } = await getStore();
+    const meeting = meetings.find((m) => m.id === meetingId);
+    if (meeting && ["joining", "joined"].includes(meeting.status)) {
+      await triggerLeave(meetingId, "예정 종료 시간이 되어 자동 퇴장했습니다.");
+    }
+  }
+});
+
+chrome.tabs.onRemoved.addListener(async (closedTabId) => {
+  const { meetings } = await getStore();
+  let changed = false;
+  for (const m of meetings) {
+    if (m.tabId === closedTabId && m.status === "joined") {
+      m.status = "completed";
+      m.statusMessage = "회의 탭이 닫혀 종료되었습니다.";
+      m.tabId = null;
+      changed = true;
+      await chrome.alarms.clear(`leave_${m.id}`);
+      await addLog("INFO", `[${m.title}] 회의 탭 닫힘 감지`);
+    }
+  }
+  if (changed) {
+    await saveMeetings(meetings);
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    if (msg.type === "GET_STATE") {
+      const state = await getStore();
+      const hasActive = state.meetings.some((m) =>
+        ["scheduled", "joining", "joined"].includes(m.status)
+      );
+      sendResponse({ ...state, keepAwake: hasActive });
+      return;
+    }
+
+    if (msg.type === "ADD_MEETING") {
+      const { meetings } = await getStore();
+      const item = {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        title: msg.payload.title.trim(),
+        joinMode: msg.payload.joinMode || "id",
+        meetingCode: (msg.payload.meetingCode || "").trim(),
+        passcode: (msg.payload.passcode || "").trim(),
+        url: (msg.payload.url || "").trim(),
+        startTime: msg.payload.startTime,
+        endTime: msg.payload.endTime || null,
+        joinEarlyMinutes: Number(msg.payload.joinEarlyMinutes ?? 1),
+        recurrence: msg.payload.recurrence || "none",
+        status: "scheduled",
+        statusMessage: "예약됨",
+        tabId: null,
+        createdAt: nowStr()
+      };
+      meetings.push(item);
+      await saveMeetings(meetings);
+      await scheduleAlarmsForMeeting(item);
+      await addLog("INFO", `회의 예약 등록: [${item.title}] (${item.startTime.replace("T", " ")})`);
+      sendResponse({ ok: true, meeting: item });
+      return;
+    }
+
+    if (msg.type === "DELETE_MEETING") {
+      const { meetings } = await getStore();
+      const target = meetings.find((m) => m.id === msg.meetingId);
+      if (target) {
+        await chrome.alarms.clear(`join_${target.id}`);
+        await chrome.alarms.clear(`leave_${target.id}`);
+        if (target.tabId && ["joining", "joined"].includes(target.status)) {
+          chrome.tabs.remove(target.tabId).catch(() => {});
+        }
+        await addLog("INFO", `회의 예약 삭제: [${target.title}]`);
+      }
+      const next = meetings.filter((m) => m.id !== msg.meetingId);
+      await saveMeetings(next);
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === "JOIN_NOW") {
+      const res = await triggerJoin(msg.meetingId, true);
+      sendResponse(res);
+      return;
+    }
+
+    if (msg.type === "LEAVE_NOW") {
+      const res = await triggerLeave(msg.meetingId, "사용자가 퇴장 버튼을 눌렀습니다.");
+      sendResponse(res);
+      return;
+    }
+
+    if (msg.type === "CONTENT_LOG") {
+      await addLog(msg.level || "INFO", msg.message);
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === "JOIN_SUCCESS") {
+      const { meetings } = await getStore();
+      const meeting = meetings.find((m) => m.id === msg.meetingId);
+      if (meeting) {
+        meeting.status = "joined";
+        meeting.statusMessage = meeting.endTime
+          ? `회의 입장 완료 (마이크/카메라 OFF) · ${meeting.endTime.slice(11)} 자동 퇴장`
+          : "회의 입장 완료 (마이크/카메라 OFF)";
+        if (sender.tab && sender.tab.id) {
+          meeting.tabId = sender.tab.id;
+        }
+        await saveMeetings(meetings);
+        await addLog("INFO", `[${meeting.title}] ${meeting.statusMessage}`);
+      }
+      await chrome.storage.local.remove("activeAutoJoin");
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === "JOIN_FAILED") {
+      const { meetings } = await getStore();
+      const meeting = meetings.find((m) => m.id === msg.meetingId);
+      if (meeting) {
+        meeting.status = "failed";
+        meeting.statusMessage = msg.error || "입장 실패";
+        await saveMeetings(meetings);
+        await addLog("ERROR", `[${meeting.title}] 입장 실패: ${meeting.statusMessage}`);
+      }
+      await chrome.storage.local.remove("activeAutoJoin");
+      sendResponse({ ok: true });
+      return;
+    }
+
+    sendResponse({ ok: false });
+  })();
+  return true;
+});

@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Teams 자동 회의 참석",
+  "version": "1.0.0",
+  "description": "기존 Chrome Teams 로그인 계정을 그대로 사용해 지정한 회의 ID·비밀번호(또는 링크)로 자동 입장합니다.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs",
+    "power"
+  ],
+  "host_permissions": [
+    "https://www.microsoft.com/*",
+    "https://teams.microsoft.com/*",
+    "https://teams.live.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Teams 자동 회의 참석"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.microsoft.com/*/microsoft-teams/join-a-meeting*",
+        "https://www.microsoft.com/microsoft-teams/join-a-meeting*"
+      ],
+      "js": ["content_join_id.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://teams.microsoft.com/*",
+        "https://teams.live.com/*"
+      ],
+      "js": ["content_teams.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
