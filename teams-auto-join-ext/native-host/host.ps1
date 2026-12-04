@@ -34,6 +34,8 @@ try {
     $msg = Read-NativeMessage
     if ($null -eq $msg) { exit 0 }
 
+    $shutdownExe = Join-Path $env:SystemRoot "System32\shutdown.exe"
+
     switch ($msg.action) {
         "ping" {
             Write-NativeMessage @{ ok = $true; message = "connected" }
@@ -44,12 +46,17 @@ try {
                 $parsed = [int]$msg.delay
                 if ($parsed -ge 10 -and $parsed -le 600) { $delay = $parsed }
             }
-            Start-Process -FilePath "shutdown.exe" -ArgumentList "/s", "/t", "$delay", "/c", "Teams meeting ended. PC will shut down in $delay seconds. Run 'shutdown /a' to cancel." -NoNewWindow
-            Write-NativeMessage @{ ok = $true; message = "shutdown_scheduled"; delay = $delay }
+            & $shutdownExe /s /t $delay /c "Teams meeting ended. PC will shut down in $delay seconds." *>$null
+            $code = $LASTEXITCODE
+            if ($code -eq 0 -or $code -eq 1190) {
+                Write-NativeMessage @{ ok = $true; message = "shutdown_scheduled"; delay = $delay; exitCode = $code }
+            } else {
+                Write-NativeMessage @{ ok = $false; error = "shutdown.exe exited with code $code" }
+            }
         }
         "cancel_shutdown" {
-            Start-Process -FilePath "shutdown.exe" -ArgumentList "/a" -NoNewWindow
-            Write-NativeMessage @{ ok = $true; message = "shutdown_cancelled" }
+            & $shutdownExe /a *>$null
+            Write-NativeMessage @{ ok = $true; message = "shutdown_cancelled"; exitCode = $LASTEXITCODE }
         }
         default {
             Write-NativeMessage @{ ok = $false; error = "unknown_action" }
