@@ -1,5 +1,22 @@
 const TEAMS_APP_URL = "https://teams.cloud.microsoft/";
+const NATIVE_HOST_NAME = "com.teamsautojoin.power";
 const AUTO_JOIN_TTL_MS = 5 * 60 * 1000; // 5 minutes window for auto-join flow
+
+function sendNativePowerCommand(payload) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, payload, (response) => {
+        if (chrome.runtime.lastError) {
+          resolve({ ok: false, error: chrome.runtime.lastError.message });
+          return;
+        }
+        resolve(response || { ok: false, error: "empty_response" });
+      });
+    } catch (err) {
+      resolve({ ok: false, error: err.message || String(err) });
+    }
+  });
+}
 
 function nowStr() {
   const d = new Date();
@@ -13,11 +30,17 @@ function toLocalIsoMinute(date) {
 }
 
 async function getStore() {
-  const data = await chrome.storage.local.get(["meetings", "logs", "activeAutoJoin"]);
+  const data = await chrome.storage.local.get([
+    "meetings",
+    "logs",
+    "activeAutoJoin",
+    "shutdownScheduledUntil"
+  ]);
   return {
     meetings: Array.isArray(data.meetings) ? data.meetings : [],
     logs: Array.isArray(data.logs) ? data.logs : [],
-    activeAutoJoin: data.activeAutoJoin || null
+    activeAutoJoin: data.activeAutoJoin || null,
+    shutdownScheduledUntil: data.shutdownScheduledUntil || 0
   };
 }
 
@@ -116,6 +139,7 @@ function buildNextRecurrence(meeting) {
     url: meeting.url || "",
     cameraOn: Boolean(meeting.cameraOn),
     micOn: Boolean(meeting.micOn),
+    shutdownOnLeave: Boolean(meeting.shutdownOnLeave),
     startTime: toLocalIsoMinute(nextStart),
     endTime: nextEnd,
     joinEarlyMinutes: meeting.joinEarlyMinutes,
@@ -265,6 +289,16 @@ async function triggerLeave(meetingId, reason = "회의에서 퇴장했습니다
   }
 
   await addLog("INFO", `[${meeting.title}] ${reason}`);
+
+  if (meeting.shutdownOnLeave) {
+    const res = await sendNativePowerCommand({ action: "shutdown", delay: 60 });
+    if (res.ok) {
+      await chrome.storage.local.set({ shutdownScheduledUntil: Date.now() + 60000 });
+      await addLog("INFO", `[${meeting.title}] 60초 후 PC 자동 종료가 예약되었습니다. (취소 가능)`);
+    } else {
+      await addLog("WARN", `[${meeting.title}] PC 자동 종료 실행 실패 (연동 필요): ${res.error || "unknown"}`);
+    }
+  }
   return { ok: true };
 }
 
@@ -328,6 +362,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === "PING_NATIVE_HOST") {
+      const res = await sendNativePowerCommand({ action: "ping" });
+      sendResponse(res);
+      return;
+    }
+
+    if (msg.type === "CANCEL_SHUTDOWN") {
+      const res = await sendNativePowerCommand({ action: "cancel_shutdown" });
+      await chrome.storage.local.set({ shutdownScheduledUntil: 0 });
+      if (res.ok) {
+        await addLog("INFO", "예약된 PC 종료를 취소했습니다.");
+      }
+      sendResponse(res);
+      return;
+    }
+
     if (msg.type === "ADD_MEETING") {
       const { meetings } = await getStore();
       const item = {
@@ -339,6 +389,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         url: (msg.payload.url || "").trim(),
         cameraOn: Boolean(msg.payload.cameraOn),
         micOn: Boolean(msg.payload.micOn),
+        shutdownOnLeave: Boolean(msg.payload.shutdownOnLeave),
         startTime: msg.payload.startTime,
         endTime: msg.payload.endTime || null,
         joinEarlyMinutes: Number(msg.payload.joinEarlyMinutes ?? 1),
@@ -371,6 +422,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       target.url = (msg.payload.url || "").trim();
       target.cameraOn = Boolean(msg.payload.cameraOn);
       target.micOn = Boolean(msg.payload.micOn);
+      target.shutdownOnLeave = Boolean(msg.payload.shutdownOnLeave);
       target.startTime = msg.payload.startTime;
       target.endTime = msg.payload.endTime || null;
       target.joinEarlyMinutes = Number(msg.payload.joinEarlyMinutes ?? 1);

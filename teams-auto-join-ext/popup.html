@@ -277,6 +277,11 @@
       </span>
     </header>
 
+    <div id="shutdownBanner" class="tip hidden" style="background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.5); display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+      <span>PC가 곧 자동 종료됩니다.</span>
+      <button type="button" id="btnCancelShutdown" class="btn btn-danger btn-sm">종료 취소</button>
+    </div>
+
     <div class="tip">
       현재 Chrome에 로그인된 Teams 계정을 그대로 사용합니다. (예약이 있으면 <strong>Win+L 화면 잠금</strong> 시 PC 절전을 자동 방지합니다.)
     </div>
@@ -369,6 +374,17 @@
               <option value="weekdays">평일 (월~금)</option>
               <option value="weekly">매주</option>
             </select>
+          </div>
+        </div>
+
+        <div class="form-group" style="background: #0f172a; border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px;">
+          <label style="display: flex; align-items: center; gap: 7px; margin: 0; color: var(--text); font-size: 12px; cursor: pointer;">
+            <input id="shutdownOnLeave" type="checkbox" style="width: auto; margin: 0;" />
+            <span>회의 퇴장 시 PC 자동 종료 (60초 후)</span>
+          </label>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 11px; color: var(--muted);">
+            <span id="nativeHostStatus">PC 종료 연동 확인 중...</span>
+            <button type="button" id="btnCopyHostCmd" class="quick-btn">연동 명령어 복사</button>
           </div>
         </div>
 

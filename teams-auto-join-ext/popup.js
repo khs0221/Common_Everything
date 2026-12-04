@@ -76,6 +76,7 @@ function startEditMeeting(meetingId) {
   document.getElementById("endTime").value = m.endTime || "";
   document.getElementById("cameraMode").value = m.cameraOn ? "on" : "off";
   document.getElementById("micMode").value = m.micOn ? "on" : "off";
+  document.getElementById("shutdownOnLeave").checked = Boolean(m.shutdownOnLeave);
   document.getElementById("joinEarly").value = String(m.joinEarlyMinutes ?? 1);
   document.getElementById("recurrence").value = m.recurrence || "none";
 
@@ -94,6 +95,7 @@ function exitEditMode() {
   document.getElementById("endTime").value = "";
   document.getElementById("cameraMode").value = "off";
   document.getElementById("micMode").value = "off";
+  document.getElementById("shutdownOnLeave").checked = false;
   document.getElementById("joinEarly").value = "1";
   document.getElementById("recurrence").value = "none";
   setStartOffset(10);
@@ -109,11 +111,28 @@ async function sendMsg(msg) {
   });
 }
 
+async function checkNativeHost() {
+  const statusEl = document.getElementById("nativeHostStatus");
+  const res = await sendMsg({ type: "PING_NATIVE_HOST" });
+  if (res && res.ok) {
+    statusEl.textContent = "PC 종료 연동됨 (준비 완료)";
+    statusEl.style.color = "#22c55e";
+  } else {
+    statusEl.textContent = "PC 종료 미연동 (오른쪽 버튼으로 1회 등록)";
+    statusEl.style.color = "#f59e0b";
+  }
+}
+
 async function renderState() {
   const state = await sendMsg({ type: "GET_STATE" });
   const meetings = state.meetings || [];
   const logs = state.logs || [];
   cachedMeetings = meetings;
+
+  const banner = document.getElementById("shutdownBanner");
+  const isShutdownPending = Number(state.shutdownScheduledUntil || 0) > Date.now();
+  banner.classList.toggle("hidden", !isShutdownPending);
+  banner.style.display = isShutdownPending ? "flex" : "none";
 
   const dot = document.getElementById("awakeDot");
   const text = document.getElementById("awakeText");
@@ -143,7 +162,7 @@ async function renderState() {
           m.joinMode === "id"
             ? `회의 ID: ${m.meetingCode}${m.passcode ? " · 암호 입력됨" : ""}`
             : m.url;
-        const mediaDisp = `카메라 ${m.cameraOn ? "ON" : "OFF"} · 마이크 ${m.micOn ? "ON" : "OFF"}`;
+        const mediaDisp = `카메라 ${m.cameraOn ? "ON" : "OFF"} · 마이크 ${m.micOn ? "ON" : "OFF"}${m.shutdownOnLeave ? " · 퇴장 시 PC종료" : ""}`;
         const canJoin = ["scheduled", "failed", "completed"].includes(m.status);
         const canEdit = m.status === "scheduled";
         const canLeave = ["joining", "joined"].includes(m.status);
@@ -186,6 +205,7 @@ async function renderState() {
 document.addEventListener("DOMContentLoaded", () => {
   setStartOffset(10);
   renderState();
+  checkNativeHost();
 
   document.getElementById("tabId").addEventListener("click", () => setJoinMode("id"));
   document.getElementById("tabUrl").addEventListener("click", () => setJoinMode("url"));
@@ -194,7 +214,30 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("endTime").value = "";
   });
   document.getElementById("btnCancelEdit").addEventListener("click", exitEditMode);
-  document.getElementById("btnRefresh").addEventListener("click", renderState);
+  document.getElementById("btnRefresh").addEventListener("click", () => {
+    renderState();
+    checkNativeHost();
+  });
+
+  document.getElementById("btnCancelShutdown").addEventListener("click", async () => {
+    await sendMsg({ type: "CANCEL_SHUTDOWN" });
+    await renderState();
+  });
+
+  document.getElementById("btnCopyHostCmd").addEventListener("click", async () => {
+    const extId = chrome.runtime.id;
+    const cmd = `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Desktop\\teams-auto-join-ext\\native-host\\install_host.ps1" -ExtensionId "${extId}"`;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      const btn = document.getElementById("btnCopyHostCmd");
+      btn.textContent = "복사됨! PowerShell에 붙여넣으세요";
+      setTimeout(() => {
+        btn.textContent = "연동 명령어 복사";
+      }, 3000);
+    } catch (_) {
+      prompt("아래 명령어를 복사해 PowerShell에서 실행하세요:", cmd);
+    }
+  });
 
   document.querySelectorAll("[data-start-offset]").forEach((btn) => {
     btn.addEventListener("click", () => setStartOffset(Number(btn.dataset.startOffset)));
@@ -220,6 +263,7 @@ document.addEventListener("DOMContentLoaded", () => {
       url: currentJoinMode === "url" ? document.getElementById("url").value : "",
       cameraOn: document.getElementById("cameraMode").value === "on",
       micOn: document.getElementById("micMode").value === "on",
+      shutdownOnLeave: document.getElementById("shutdownOnLeave").checked,
       startTime,
       endTime,
       joinEarlyMinutes: Number(document.getElementById("joinEarly").value),
@@ -236,6 +280,7 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById("passcode").value = "";
       document.getElementById("url").value = "";
       document.getElementById("endTime").value = "";
+      document.getElementById("shutdownOnLeave").checked = false;
     }
     await renderState();
   });
