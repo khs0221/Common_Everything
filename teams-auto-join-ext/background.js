@@ -114,6 +114,8 @@ function buildNextRecurrence(meeting) {
     meetingCode: meeting.meetingCode || "",
     passcode: meeting.passcode || "",
     url: meeting.url || "",
+    cameraOn: Boolean(meeting.cameraOn),
+    micOn: Boolean(meeting.micOn),
     startTime: toLocalIsoMinute(nextStart),
     endTime: nextEnd,
     joinEarlyMinutes: meeting.joinEarlyMinutes,
@@ -164,6 +166,8 @@ async function triggerJoin(meetingId, isManual = false) {
     meetingCode: meeting.meetingCode || "",
     passcode: meeting.passcode || "",
     url: meeting.url || "",
+    cameraOn: Boolean(meeting.cameraOn),
+    micOn: Boolean(meeting.micOn),
     idSubmitted: false,
     expiresAt: Date.now() + AUTO_JOIN_TTL_MS
   };
@@ -299,6 +303,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         meetingCode: (msg.payload.meetingCode || "").trim(),
         passcode: (msg.payload.passcode || "").trim(),
         url: (msg.payload.url || "").trim(),
+        cameraOn: Boolean(msg.payload.cameraOn),
+        micOn: Boolean(msg.payload.micOn),
         startTime: msg.payload.startTime,
         endTime: msg.payload.endTime || null,
         joinEarlyMinutes: Number(msg.payload.joinEarlyMinutes ?? 1),
@@ -306,6 +312,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         status: "scheduled",
         statusMessage: "예약됨",
         tabId: null,
+        reusedTab: false,
         createdAt: nowStr()
       };
       meetings.push(item);
@@ -322,7 +329,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (target) {
         await chrome.alarms.clear(`join_${target.id}`);
         await chrome.alarms.clear(`leave_${target.id}`);
-        if (target.tabId && ["joining", "joined"].includes(target.status)) {
+        if (target.tabId && !target.reusedTab && ["joining", "joined"].includes(target.status)) {
           chrome.tabs.remove(target.tabId).catch(() => {});
         }
         await addLog("INFO", `회의 예약 삭제: [${target.title}]`);
@@ -356,9 +363,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const meeting = meetings.find((m) => m.id === msg.meetingId);
       if (meeting) {
         meeting.status = "joined";
+        const mediaText = `카메라 ${meeting.cameraOn ? "ON" : "OFF"} · 마이크 ${meeting.micOn ? "ON" : "OFF"}`;
         meeting.statusMessage = meeting.endTime
-          ? `회의 입장 완료 (마이크/카메라 OFF) · ${meeting.endTime.slice(11)} 자동 퇴장`
-          : "회의 입장 완료 (마이크/카메라 OFF)";
+          ? `회의 입장 완료 (${mediaText}) · ${meeting.endTime.slice(11)} 자동 퇴장`
+          : `회의 입장 완료 (${mediaText})`;
         if (sender.tab && sender.tab.id) {
           meeting.tabId = sender.tab.id;
         }
