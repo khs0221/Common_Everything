@@ -136,7 +136,42 @@ async function findExistingTeamsTab() {
       "https://teams.live.com/*"
     ]
   });
-  return tabs.length > 0 ? tabs[0] : null;
+  if (tabs.length === 0) return null;
+
+  // Prefer teams.cloud.microsoft and active/last-focused window tabs
+  let lastFocusedWinId = null;
+  try {
+    const win = await chrome.windows.getLastFocused();
+    lastFocusedWinId = win ? win.id : null;
+  } catch (_) {}
+
+  tabs.sort((a, b) => {
+    const score = (t) => {
+      let s = 0;
+      if ((t.url || "").includes("teams.cloud.microsoft")) s += 10;
+      if (t.windowId === lastFocusedWinId) s += 5;
+      if (t.active) s += 2;
+      return s;
+    };
+    return score(b) - score(a);
+  });
+  return tabs[0];
+}
+
+async function startAutoJoinInTab(tabId) {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: "START_AUTO_JOIN" });
+  } catch (_) {
+    // Content script wasn't loaded yet (e.g., tab opened before extension install/reload) -> inject directly
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ["content_teams.js"]
+      });
+    } catch (err) {
+      await addLog("WARN", `기존 Teams 탭 스크립트 주입 실패: ${err.message || err}`);
+    }
+  }
 }
 
 async function triggerJoin(meetingId, isManual = false) {
@@ -185,8 +220,7 @@ async function triggerJoin(meetingId, isManual = false) {
         chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
       }
       reusedTab = true;
-      // Trigger content script directly in the already-open Teams tab
-      chrome.tabs.sendMessage(existing.id, { type: "START_AUTO_JOIN" }).catch(() => {});
+      await startAutoJoinInTab(existing.id);
       await addLog("INFO", `[${meeting.title}] 열려 있는 Teams 탭에서 'ID로 참가' 시작 (${meeting.meetingCode})`);
     } else {
       tab = await chrome.tabs.create({ url: TEAMS_APP_URL, active: true });
