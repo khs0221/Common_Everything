@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Teams 자동 회의 참석</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-hover: #263449;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --info: #38bdf8;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 24px 20px 48px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--success); }
+    .dot.warn { background: var(--warning); }
+    .dot.err { background: var(--danger); }
+
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      transition: background 0.15s, opacity 0.15s;
+      color: #fff;
+      background: var(--primary);
+    }
+
+    button:hover { background: var(--primary-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-secondary {
+      background: #334155;
+      color: var(--text);
+    }
+    .btn-secondary:hover { background: #475569; }
+
+    .btn-success { background: #16a34a; }
+    .btn-success:hover { background: #15803d; }
+
+    .btn-danger { background: #dc2626; }
+    .btn-danger:hover { background: #b91c1c; }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 0.8rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+
+    .card h2 {
+      margin: 0 0 16px;
+      font-size: 1.08rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .form-group {
+      margin-bottom: 14px;
+    }
+
+    label {
+      display: block;
+      font-size: 0.84rem;
+      color: var(--muted);
+      margin-bottom: 5px;
+      font-weight: 500;
+    }
+
+    input, select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+
+    input:focus, select:focus {
+      outline: 2px solid var(--primary);
+      border-color: transparent;
+    }
+
+    .quick-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+      flex-wrap: wrap;
+    }
+
+    .quick-btn {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 4px 8px;
+      font-size: 0.76rem;
+      font-weight: 500;
+    }
+    .quick-btn:hover {
+      background: #334155;
+      color: var(--text);
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .meeting-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .meeting-item {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .meeting-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .meeting-title {
+      font-weight: 700;
+      font-size: 1rem;
+      word-break: break-word;
+    }
+
+    .badge {
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .badge-scheduled { background: rgba(56, 189, 248, 0.16); color: var(--info); }
+    .badge-joining { background: rgba(245, 158, 11, 0.18); color: var(--warning); }
+    .badge-joined { background: rgba(34, 197, 94, 0.18); color: var(--success); }
+    .badge-completed { background: rgba(148, 163, 184, 0.18); color: var(--muted); }
+    .badge-failed { background: rgba(239, 68, 68, 0.18); color: var(--danger); }
+
+    .meeting-meta {
+      font-size: 0.83rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .meeting-url {
+      font-size: 0.78rem;
+      color: #64748b;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .meeting-msg {
+      font-size: 0.82rem;
+      color: #cbd5e1;
+      background: #1e293b;
+      padding: 6px 10px;
+      border-radius: 6px;
+    }
+
+    .meeting-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .logs-card {
+      margin-top: 20px;
+    }
+
+    .log-list {
+      max-height: 240px;
+      overflow-y: auto;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+    }
+
+    .log-row {
+      padding: 3px 0;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.4);
+      display: flex;
+      gap: 8px;
+    }
+    .log-row:last-child { border-bottom: none; }
+    .log-time { color: #64748b; white-space: nowrap; }
+    .log-INFO { color: #38bdf8; }
+    .log-WARN { color: #f59e0b; }
+    .log-ERROR { color: #ef4444; }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: #1e293b;
+      border: 1px solid var(--primary);
+      color: var(--text);
+      padding: 12px 16px;
+      border-radius: 10px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+      font-size: 0.88rem;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: all 0.2s;
+      pointer-events: none;
+      z-index: 100;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .notice {
+      font-size: 0.82rem;
+      color: #cbd5e1;
+      background: rgba(99, 102, 241, 0.12);
+      border: 1px solid rgba(99, 102, 241, 0.35);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 16px;
+    }
+
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: #0f172a;
+      padding: 4px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+
+    .mode-tab {
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 10px;
+      font-size: 0.84rem;
+      border-radius: 6px;
+    }
+
+    .mode-tab:hover {
+      background: #1e293b;
+      color: var(--text);
+    }
+
+    .mode-tab.active {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>Teams 자동 회의 참석</h1>
+        <p>회의 ID·비밀번호(또는 회의 링크)와 시간을 지정하면 본인 계정으로 마이크·카메라 OFF 상태로 자동 입장합니다.</p>
+      </div>
+      <div class="header-actions">
+        <span class="pill" id="clockPill">서버 시각: --:--:--</span>
+        <span class="pill" id="profilePill">
+          <span class="dot" id="profileDot"></span>
+          <span id="profileText">프로필 확인 중...</span>
+        </span>
+        <button id="loginBtn" onclick="openTeamsLogin()">Teams 로그인 설정</button>
+      </div>
+    </header>
+
+    <div class="notice">
+      <strong>처음 사용 시:</strong> 오른쪽 위 <strong>[Teams 로그인 설정]</strong> 버튼을 눌러 전용 Chrome 창에서 본인 Microsoft 계정으로 1회 로그인한 뒤 창을 닫아 주세요. 이후에는 예약된 시간에 자동으로 입장합니다.
+    </div>
+
+    <div class="grid">
+      <!-- New Meeting Form -->
+      <section class="card">
+        <h2>새 회의 예약</h2>
+        <form id="meetingForm" onsubmit="submitMeeting(event)">
+          <div class="mode-tabs">
+            <button type="button" id="tabId" class="mode-tab active" onclick="setJoinMode('id')">회의 ID + 비밀번호</button>
+            <button type="button" id="tabUrl" class="mode-tab" onclick="setJoinMode('url')">회의 링크 (URL)</button>
+          </div>
+
+          <div class="form-group">
+            <label for="title">회의 이름</label>
+            <input id="title" type="text" placeholder="예: 주간 팀 미팅" required />
+          </div>
+
+          <div id="idFields">
+            <div class="form-group">
+              <label for="meetingCode">회의 ID</label>
+              <input id="meetingCode" type="text" placeholder="예: 412 345 678 901" required />
+            </div>
+            <div class="form-group">
+              <label for="passcode">비밀번호 (암호)</label>
+              <input id="passcode" type="text" placeholder="예: Ab3xYz (암호가 없으면 비워두세요)" />
+            </div>
+          </div>
+
+          <div id="urlFields" class="hidden">
+            <div class="form-group">
+              <label for="url">Teams 회의 링크 (URL)</label>
+              <input id="url" type="url" placeholder="https://teams.microsoft.com/l/meetup-join/..." />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="startTime">회의 시작 시간</label>
+            <input id="startTime" type="datetime-local" required />
+            <div class="quick-row">
+              <button type="button" class="quick-btn" onclick="setStartOffset(2)">+2분 (테스트)</button>
+              <button type="button" class="quick-btn" onclick="setStartOffset(10)">+10분</button>
+              <button type="button" class="quick-btn" onclick="setNextHour()">다음 정각</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="endTime">자동 퇴장 시간 (선택)</label>
+            <input id="endTime" type="datetime-local" />
+            <div class="quick-row">
+              <button type="button" class="quick-btn" onclick="setEndDuration(30)">시작 +30분</button>
+              <button type="button" class="quick-btn" onclick="setEndDuration(60)">시작 +1시간</button>
+              <button type="button" class="quick-btn" onclick="clearEndTime()">지정 안 함</button>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="form-group">
+              <label for="joinEarly">미리 입장</label>
+              <select id="joinEarly">
+                <option value="0">정각 (0분 전)</option>
+                <option value="1" selected>1분 전</option>
+                <option value="2">2분 전</option>
+                <option value="5">5분 전</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="recurrence">반복</label>
+              <select id="recurrence">
+                <option value="none" selected>1회만</option>
+                <option value="daily">매일</option>
+                <option value="weekdays">매주 평일 (월~금)</option>
+                <option value="weekly">매주 같은 요일</option>
+              </select>
+            </div>
+          </div>
+
+          <button type="submit" style="width: 100%; margin-top: 6px;">예약 등록</button>
+        </form>
+      </section>
+
+      <!-- Scheduled Meetings List -->
+      <section class="card">
+        <h2>
+          <span>예약된 회의 목록</span>
+          <button type="button" class="btn-secondary btn-sm" onclick="refreshAll()">새로고침</button>
+        </h2>
+        <div id="meetingList" class="meeting-list">
+          <div class="empty-state">불러오는 중...</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Activity Logs -->
+    <section class="card logs-card">
+      <h2>실시간 동작 로그</h2>
+      <div id="logList" class="log-list">
+        <div class="empty-state" style="padding: 12px;">로그를 불러오는 중...</div>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STATUS_LABELS = {
+      scheduled: "대기 중",
+      joining: "입장 중",
+      joined: "참석 중",
+      completed: "완료",
+      failed: "실패",
+      cancelled: "취소됨"
+    };
+
+    const RECURRENCE_LABELS = {
+      none: "1회",
+      daily: "매일",
+      weekdays: "평일",
+      weekly: "매주"
+    };
+
+    function pad(n) { return String(n).padStart(2, "0"); }
+
+    function toLocalInputValue(date) {
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    function formatDisplayTime(iso) {
+      if (!iso) return "-";
+      return iso.replace("T", " ");
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 3200);
+    }
+
+    function setStartOffset(minutes) {
+      const d = new Date(Date.now() + minutes * 60000);
+      document.getElementById("startTime").value = toLocalInputValue(d);
+    }
+
+    function setNextHour() {
+      const d = new Date();
+      d.setHours(d.getHours() + 1, 0, 0, 0);
+      document.getElementById("startTime").value = toLocalInputValue(d);
+    }
+
+    function setEndDuration(minutes) {
+      const startVal = document.getElementById("startTime").value;
+      const base = startVal ? new Date(startVal) : new Date();
+      const end = new Date(base.getTime() + minutes * 60000);
+      document.getElementById("endTime").value = toLocalInputValue(end);
+    }
+
+    function clearEndTime() {
+      document.getElementById("endTime").value = "";
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        headers: { "Content-Type": "application/json" },
+        ...options
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || "요청 처리 중 오류가 발생했습니다.");
+      }
+      return data;
+    }
+
+    async function openTeamsLogin() {
+      try {
+        const res = await api("/api/auth/open-login", { method: "POST" });
+        showToast(res.message);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    let currentJoinMode = "id";
+
+    function setJoinMode(mode) {
+      currentJoinMode = mode;
+      const isId = mode === "id";
+      document.getElementById("tabId").classList.toggle("active", isId);
+      document.getElementById("tabUrl").classList.toggle("active", !isId);
+      document.getElementById("idFields").classList.toggle("hidden", !isId);
+      document.getElementById("urlFields").classList.toggle("hidden", isId);
+      document.getElementById("meetingCode").required = isId;
+      document.getElementById("url").required = !isId;
+    }
+
+    async function submitMeeting(e) {
+      e.preventDefault();
+      const payload = {
+        title: document.getElementById("title").value,
+        join_mode: currentJoinMode,
+        url: currentJoinMode === "url" ? document.getElementById("url").value : "",
+        meeting_code: currentJoinMode === "id" ? document.getElementById("meetingCode").value : "",
+        passcode: currentJoinMode === "id" ? document.getElementById("passcode").value : "",
+        start_time: document.getElementById("startTime").value,
+        end_time: document.getElementById("endTime").value || null,
+        join_early_minutes: Number(document.getElementById("joinEarly").value),
+        recurrence: document.getElementById("recurrence").value
+      };
+
+      try {
+        await api("/api/meetings", { method: "POST", body: JSON.stringify(payload) });
+        showToast("회의가 예약되었습니다.");
+        document.getElementById("title").value = "";
+        document.getElementById("url").value = "";
+        document.getElementById("meetingCode").value = "";
+        document.getElementById("passcode").value = "";
+        clearEndTime();
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function joinNow(id) {
+      try {
+        await api(`/api/meetings/${id}/join-now`, { method: "POST" });
+        showToast("즉시 입장을 시작합니다.");
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function leaveMeeting(id) {
+      try {
+        await api(`/api/meetings/${id}/leave`, { method: "POST" });
+        showToast("회의 퇴장을 요청했습니다.");
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function deleteMeeting(id) {
+      if (!confirm("이 회의 예약을 삭제할까요?")) return;
+      try {
+        await api(`/api/meetings/${id}`, { method: "DELETE" });
+        showToast("예약이 삭제되었습니다.");
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    async function loadStatus() {
+      try {
+        const s = await api("/api/status");
+        document.getElementById("clockPill").textContent = `서버 시각: ${s.server_time}`;
+        const dot = document.getElementById("profileDot");
+        const text = document.getElementById("profileText");
+        dot.className = "dot " + (s.browser_state === "error" ? "err" : s.profile_initialized ? "ok" : "warn");
+        if (s.browser_state === "error") {
+          text.textContent = "브라우저 오류";
+        } else if (s.login_window_open) {
+          text.textContent = "로그인 창 열림";
+        } else if (s.active_meeting_ids.length > 0) {
+          text.textContent = `회의 ${s.active_meeting_ids.length}개 참석 중`;
+        } else if (s.profile_initialized) {
+          text.textContent = "세션 저장됨";
+        } else {
+          text.textContent = "로그인 필요";
+        }
+      } catch (_) {}
+    }
+
+    async function loadMeetings() {
+      const container = document.getElementById("meetingList");
+      try {
+        const data = await api("/api/meetings");
+        const items = data.meetings || [];
+        if (items.length === 0) {
+          container.innerHTML = `<div class="empty-state">예약된 회의가 없습니다.<br/>왼쪽에서 회의 ID·비밀번호(또는 링크)와 시간을 입력해 예약해 보세요.</div>`;
+          return;
+        }
+
+        container.innerHTML = items.map(m => {
+          const badgeClass = `badge badge-${m.status}`;
+          const statusLabel = STATUS_LABELS[m.status] || m.status;
+          const recLabel = RECURRENCE_LABELS[m.recurrence] || m.recurrence;
+          const endInfo = m.end_time ? ` ~ ${formatDisplayTime(m.end_time)}` : " (수동 퇴장)";
+          const canJoin = ["scheduled", "failed", "completed"].includes(m.status);
+          const canLeave = ["joining", "joined"].includes(m.status);
+          const targetInfo = m.join_mode === "id"
+            ? `회의 ID: ${m.meeting_code}${m.passcode ? " · 비밀번호 입력됨" : " · 비밀번호 없음"}`
+            : m.url;
+
+          return `
+            <div class="meeting-item">
+              <div class="meeting-top">
+                <div class="meeting-title">${escapeHtml(m.title)}</div>
+                <span class="${badgeClass}">${escapeHtml(statusLabel)}</span>
+              </div>
+              <div class="meeting-meta">
+                <span>시작: <strong>${escapeHtml(formatDisplayTime(m.start_time))}</strong>${escapeHtml(endInfo)}</span>
+                <span>미리 입장: ${m.join_early_minutes}분 전</span>
+                <span>반복: ${escapeHtml(recLabel)}</span>
+              </div>
+              <div class="meeting-url" title="${escapeHtml(targetInfo)}">${escapeHtml(targetInfo)}</div>
+              ${m.status_message ? `<div class="meeting-msg">${escapeHtml(m.status_message)}</div>` : ""}
+              <div class="meeting-actions">
+                ${canJoin ? `<button class="btn-success btn-sm" onclick="joinNow(${m.id})">지금 입장</button>` : ""}
+                ${canLeave ? `<button class="btn-danger btn-sm" onclick="leaveMeeting(${m.id})">퇴장</button>` : ""}
+                <button class="btn-secondary btn-sm" onclick="deleteMeeting(${m.id})">삭제</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+      } catch (err) {
+        container.innerHTML = `<div class="empty-state">목록을 불러오지 못했습니다: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async function loadLogs() {
+      const container = document.getElementById("logList");
+      try {
+        const data = await api("/api/logs?limit=40");
+        const logs = data.logs || [];
+        if (logs.length === 0) {
+          container.innerHTML = `<div style="color:#64748b;">아직 기록된 로그가 없습니다.</div>`;
+          return;
+        }
+        container.innerHTML = logs.map(l => `
+          <div class="log-row">
+            <span class="log-time">[${escapeHtml(l.created_at)}]</span>
+            <span class="log-${escapeHtml(l.level)}">[${escapeHtml(l.level)}]</span>
+            <span>${escapeHtml(l.message)}</span>
+          </div>
+        `).join("");
+      } catch (_) {}
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadStatus(), loadMeetings(), loadLogs()]);
+    }
+
+    // Initial defaults
+    setStartOffset(10);
+    refreshAll();
+    setInterval(refreshAll, 3000);
+  </script>
+</body>
+</html>

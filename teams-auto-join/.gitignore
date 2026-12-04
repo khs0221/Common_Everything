@@ -1,0 +1,10 @@
+# Runtime data & browser profile (contains login session - NEVER commit)
+data/
+*.db
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
