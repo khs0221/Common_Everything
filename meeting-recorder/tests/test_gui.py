@@ -317,3 +317,63 @@ def test_gui_mic_toggle_before_and_during_recording(tmp_path, monkeypatch, tk_wi
             app.recorder.stop()
 
 
+def test_gui_scheduled_recording_auto_starts_and_stops(tmp_path, monkeypatch, tk_window):
+    """녹음 예약: 예약 걸기 → 절전 방지 → 시작 시각 자동 녹음 → 종료 시각 자동 중지."""
+    from datetime import datetime, timedelta
+
+    from mrec import sysinfo
+    from mrec.devices import FakeBackend
+
+    awake_calls = []
+    monkeypatch.setattr(sysinfo, "keep_awake", lambda on: awake_calls.append(bool(on)))
+
+    cur = [datetime(2026, 12, 3, 13, 58, 0)]
+    app = _app(tk_window, tmp_path, monkeypatch, FakeBackend)
+    app._now = lambda: cur[0]
+    try:
+        app.sched_start_var.set("14:00")
+        app.sched_end_var.set("14:05")
+        app.toggle_schedule()
+        assert app.schedule is not None and not app.schedule.started
+        assert app.sched_btn.cget("text") == "예약 취소"
+        assert str(app.sched_start_entry["state"]) == "disabled"
+        assert awake_calls[-1] is True
+
+        # 시작 시각 전: 녹음 안 함
+        app._check_schedule()
+        assert app.recorder is None
+
+        # 시작 시각 도달: 자동 녹음 시작
+        cur[0] = datetime(2026, 12, 3, 14, 0, 1)
+        app._check_schedule()
+        assert app.recorder is not None and app.recorder.running
+        assert app.schedule is not None and app.schedule.started
+        assert "예약 녹음 중" in app.sched_status_var.get()
+        time.sleep(0.3)
+
+        # 종료 시각 도달: 자동 중지 + 예약 해제 + 파일 생성
+        cur[0] = datetime(2026, 12, 3, 14, 5, 1)
+        app._check_schedule()
+        assert not app.recorder.running
+        assert app.schedule is None
+        assert app.sched_btn.cget("text") == "예약 걸기"
+        assert str(app.sched_start_entry["state"]) == "normal"
+        assert awake_calls[-1] is False
+        folders = list((tmp_path / "out").iterdir())
+        assert len(folders) == 1
+        assert (folders[0] / "스피커_상대방.wav").is_file()
+
+        # 예약 걸기 후 취소 확인
+        cur[0] = datetime(2026, 12, 3, 15, 0, 0)
+        app.sched_start_var.set("16:00")
+        app.sched_end_var.set("60분")
+        app.toggle_schedule()
+        assert app.schedule is not None and app.schedule.end_at == datetime(2026, 12, 3, 17, 0, 0)
+        app.toggle_schedule()
+        assert app.schedule is None and awake_calls[-1] is False
+    finally:
+        if app.recorder is not None and app.recorder.running:
+            app.recorder.stop()
+
+
+

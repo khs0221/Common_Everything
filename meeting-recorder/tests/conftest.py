@@ -83,6 +83,7 @@ def pytest_sessionfinish(session, exitstatus):
 @pytest.fixture
 def tk_window():
     """세션 공유 Tk 루트 아래의 새 창(Toplevel). 시험이 끝나면 예약을 모두 취소하고 닫습니다."""
+    import gc
     import tkinter as tk
 
     from _tkhelp import cancel_pending_after
@@ -98,6 +99,10 @@ def tk_window():
             win.destroy()
         except tk.TclError:
             pass
+        del win
+        # 순환 참조로 남은 App/tk.Variable 이 다음 시험의 녹음 스레드에서 GC 되며
+        # Variable.__del__ 이 Tcl 잠금을 기다리다 시간 초과 나는 현상을 막기 위해 주 스레드에서 정리.
+        gc.collect()
         root.update()
 
 
