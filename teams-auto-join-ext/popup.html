@@ -403,7 +403,10 @@
         </div>
 
         <div id="customDaysGroup" class="form-group hidden">
-          <label>반복할 요일 선택</label>
+          <label style="display: flex; justify-content: space-between; align-items: center;">
+            <span>반복할 요일 선택</span>
+            <span id="selectedDaysHint" style="color: var(--info); font-weight: 600;">선택 없음</span>
+          </label>
           <div class="day-picker" id="dayPicker">
             <button type="button" class="day-btn" data-day="1">월</button>
             <button type="button" class="day-btn" data-day="2">화</button>

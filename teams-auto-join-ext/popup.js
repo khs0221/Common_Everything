@@ -45,23 +45,25 @@ function getSelectedDays() {
   return DAY_ORDER.filter((d) => days.includes(d));
 }
 
+function updateSelectedDaysHint() {
+  const hint = document.getElementById("selectedDaysHint");
+  if (!hint) return;
+  const days = getSelectedDays();
+  hint.textContent = days.length > 0 ? `선택됨: ${days.map((d) => DAY_NAMES[d]).join(" · ")}` : "요일을 클릭하세요";
+}
+
 function setSelectedDays(days) {
   const set = new Set((days || []).map(Number));
   document.querySelectorAll("#dayPicker .day-btn").forEach((btn) => {
     btn.classList.toggle("active", set.has(Number(btn.dataset.day)));
   });
+  updateSelectedDaysHint();
 }
 
 function syncCustomDaysVisibility() {
   const isCustom = document.getElementById("recurrence").value === "custom_days";
   document.getElementById("customDaysGroup").classList.toggle("hidden", !isCustom);
-  if (isCustom && getSelectedDays().length === 0) {
-    const startVal = document.getElementById("startTime").value;
-    const base = startVal ? new Date(startVal) : new Date();
-    if (!Number.isNaN(base.getTime())) {
-      setSelectedDays([base.getDay()]);
-    }
-  }
+  updateSelectedDaysHint();
 }
 
 function formatRecurrenceLabel(m) {
@@ -260,7 +262,9 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("dayPicker").addEventListener("click", (e) => {
     const btn = e.target.closest(".day-btn");
     if (!btn) return;
+    e.preventDefault();
     btn.classList.toggle("active");
+    updateSelectedDaysHint();
   });
   document.getElementById("btnCancelEdit").addEventListener("click", exitEditMode);
   document.getElementById("btnRefresh").addEventListener("click", () => {
@@ -338,6 +342,9 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById("url").value = "";
       document.getElementById("endTime").value = "";
       document.getElementById("shutdownOnLeave").checked = false;
+      document.getElementById("recurrence").value = "none";
+      setSelectedDays([]);
+      syncCustomDaysVisibility();
     }
     await renderState();
   });
