@@ -206,12 +206,15 @@ def test_gui_device_check_button(tmp_path, monkeypatch, tk_window):
 
     for backend, ok in ((FakeBackend(), True), (Bad(), False)):
         shown.clear()
+        for child in list(tk_window.winfo_children()):
+            child.destroy()
         app = _app(tk_window, tmp_path, monkeypatch, lambda b=backend: b)
         app.check_devices()
         t = time.monotonic()
         while time.monotonic() - t < 10 and not shown:
             tk_window.update()
             time.sleep(0.05)
+        tk_window.update()
         if ok:
             assert "내 마이크: 열림" in shown["info"] and "방법 fake" in shown["info"]
         else:
@@ -406,6 +409,8 @@ def test_gui_scheduled_recording_once_and_recurring(tmp_path, monkeypatch, tk_wi
         # 설정 파일(settings.json)에 저장되어 재시작 시 그대로 복원되는지 확인
         app.toggle_selected_schedule()  # 다시 켬
         assert app.schedule_rules[0].enabled is True
+        for child in list(tk_window.winfo_children()):
+            child.destroy()
         app2 = gui.App(tk_window)
         assert len(app2.schedule_rules) == 1
         assert app2.schedule_rules[0].label == "정기 회의"

@@ -134,17 +134,17 @@ class App:
 
     # ------------------------------------------------------------ 화면 구성
     def _build(self):
-        pad = {"padx": 8, "pady": 4}
+        pad = {"padx": 8, "pady": 2}
         f = ttk.LabelFrame(self.root, text="1. 장치")
         f.pack(fill="x", **pad)
         self.use_mic_var = tk.BooleanVar(value=bool(self.settings.get("use_mic", True)))
         self.use_mic_chk = ttk.Checkbutton(f, text="내 마이크 사용", variable=self.use_mic_var,
                                            command=self._on_use_mic_check)
-        self.use_mic_chk.grid(row=0, column=0, sticky="w", padx=6, pady=3)
+        self.use_mic_chk.grid(row=0, column=0, sticky="w", padx=6, pady=2)
         self.mic_cb = ttk.Combobox(f, state="readonly", width=48, values=[AUTO_DEVICE])
         self.mic_cb.grid(row=0, column=1, sticky="we", padx=6)
         self.mic_cb.current(0)
-        ttk.Label(f, text="상대방 소리(스피커)").grid(row=1, column=0, sticky="w", padx=6, pady=3)
+        ttk.Label(f, text="상대방 소리(스피커)").grid(row=1, column=0, sticky="w", padx=6, pady=2)
         self.spk_cb = ttk.Combobox(f, state="readonly", width=48, values=[AUTO_DEVICE])
         self.spk_cb.grid(row=1, column=1, sticky="we", padx=6)
         self.spk_cb.current(0)
@@ -164,7 +164,7 @@ class App:
         f = ttk.LabelFrame(self.root, text="2. 녹음")
         f.pack(fill="x", **pad)
         self.start_btn = ttk.Button(f, text="● 녹음 시작", command=self.start_recording)
-        self.start_btn.grid(row=0, column=0, padx=6, pady=6)
+        self.start_btn.grid(row=0, column=0, padx=6, pady=4)
         self.pause_btn = ttk.Button(f, text="❚❚ 일시정지", command=self.toggle_pause, state="disabled")
         self.pause_btn.grid(row=0, column=1, padx=6)
         self.stop_btn = ttk.Button(f, text="■ 중지", command=self.stop_recording, state="disabled")
@@ -176,13 +176,13 @@ class App:
         self.mic_label_var = tk.StringVar(value="나(마이크)")
         ttk.Label(f, textvariable=self.mic_label_var).grid(row=1, column=0, sticky="w", padx=6)
         self.mic_bar = ttk.Progressbar(f, maximum=100, length=300)
-        self.mic_bar.grid(row=1, column=1, columnspan=4, sticky="we", padx=6, pady=2)
+        self.mic_bar.grid(row=1, column=1, columnspan=4, sticky="we", padx=6, pady=1)
         ttk.Label(f, text="상대방(스피커)").grid(row=2, column=0, sticky="w", padx=6)
         self.loop_bar = ttk.Progressbar(f, maximum=100, length=300)
-        self.loop_bar.grid(row=2, column=1, columnspan=4, sticky="we", padx=6, pady=2)
+        self.loop_bar.grid(row=2, column=1, columnspan=4, sticky="we", padx=6, pady=1)
         # 주기적 요일·시간대 / 1회 녹음 예약
         sf = ttk.Frame(f)
-        sf.grid(row=3, column=0, columnspan=5, sticky="we", padx=6, pady=(6, 2))
+        sf.grid(row=3, column=0, columnspan=5, sticky="we", padx=6, pady=(4, 1))
         def_s, def_e = schedule.default_schedule_inputs(self._now())
         ttk.Label(sf, text="녹음 예약").pack(side="left")
         ttk.Label(sf, text="시작").pack(side="left", padx=(8, 3))
@@ -198,10 +198,10 @@ class App:
         self.sched_label_entry = ttk.Entry(sf, textvariable=self.sched_label_var, width=12)
         self.sched_label_entry.pack(side="left", fill="x", expand=True)
         self.sched_add_btn = ttk.Button(sf, text="예약 추가", command=self.add_schedule_rule)
-        self.sched_add_btn.pack(side="left", padx=(8, 0))
+        self.sched_add_btn.pack(side="left", padx=(6, 0))
 
         df = ttk.Frame(f)
-        df.grid(row=4, column=0, columnspan=5, sticky="we", padx=6, pady=2)
+        df.grid(row=4, column=0, columnspan=5, sticky="we", padx=6, pady=1)
         ttk.Label(df, text="반복 요일").pack(side="left", padx=(0, 6))
         self.sched_day_vars: list[tk.BooleanVar] = []
         for wd_txt in schedule.WEEKDAY_LABELS:
@@ -216,38 +216,38 @@ class App:
                    command=lambda: self._set_weekdays_preset(())).pack(side="left", padx=2)
 
         lf = ttk.Frame(f)
-        lf.grid(row=5, column=0, columnspan=5, sticky="we", padx=6, pady=2)
-        self.sched_list = tk.Listbox(lf, height=3, exportselection=False)
+        lf.grid(row=5, column=0, columnspan=5, sticky="we", padx=6, pady=1)
+        self.sched_list = tk.Listbox(lf, height=2, exportselection=False)
         self.sched_list.pack(side="left", fill="x", expand=True)
         self.sched_list.bind("<Double-Button-1>", lambda _e: self.toggle_selected_schedule())
         sb = ttk.Scrollbar(lf, orient="vertical", command=self.sched_list.yview)
         sb.pack(side="left", fill="y")
         self.sched_list.configure(yscrollcommand=sb.set)
         bf = ttk.Frame(lf)
-        bf.pack(side="left", padx=(6, 0), fill="y")
+        bf.pack(side="left", padx=(6, 0))
         self.sched_toggle_btn = ttk.Button(bf, text="켜기/끄기", width=9, command=self.toggle_selected_schedule)
-        self.sched_toggle_btn.pack(pady=(0, 2))
-        self.sched_del_btn = ttk.Button(bf, text="삭제", width=9, command=self.delete_selected_schedule)
-        self.sched_del_btn.pack()
+        self.sched_toggle_btn.pack(side="left", padx=(0, 3))
+        self.sched_del_btn = ttk.Button(bf, text="삭제", width=5, command=self.delete_selected_schedule)
+        self.sched_del_btn.pack(side="left")
 
-        self._sched_hint = "요일을 안 고르면 1회 예약, 고르면 매주 반복됩니다 (종료에 '60분' 입력 가능 · Win+L 잠금 대응)."
+        self._sched_hint = "요일 미선택=1회, 선택=매주 반복 (종료에 '60분' 입력 가능 · Win+L 잠금 대응)"
         self.sched_status_var = tk.StringVar(value=self._sched_hint)
-        self.sched_status_label = ttk.Label(f, textvariable=self.sched_status_var, foreground="#555", wraplength=540)
+        self.sched_status_label = ttk.Label(f, textvariable=self.sched_status_var, foreground="#555", wraplength=640)
         self.sched_status_label.grid(row=6, column=0, columnspan=5, sticky="w", padx=6)
 
         self.autostart_var = tk.BooleanVar(value=sysinfo.get_autostart())
         self.autostart_chk = ttk.Checkbutton(
             f, text="Windows 시작 시 최소화로 자동 실행 (예약 대기용 · 대기 시 메모리 소량)",
             variable=self.autostart_var, command=self.toggle_autostart)
-        self.autostart_chk.grid(row=7, column=0, columnspan=5, sticky="w", padx=6, pady=(1, 2))
+        self.autostart_chk.grid(row=7, column=0, columnspan=5, sticky="w", padx=6)
 
         self.rec_warn = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.rec_warn, foreground="#b35c00", wraplength=540).grid(
+        ttk.Label(f, textvariable=self.rec_warn, foreground="#b35c00", wraplength=640).grid(
             row=8, column=0, columnspan=5, sticky="w", padx=6)
         # 장치 끊김 등 지금 녹음에 문제가 있을 때 띄우는 빨간 경고
         self.rec_alarm = tk.StringVar(value="")
         self.alarm_label = tk.Label(f, textvariable=self.rec_alarm, fg="white", bg="#c62828",
-                                    font=("Segoe UI", 11, "bold"), wraplength=540, justify="left")
+                                    font=("Segoe UI", 11, "bold"), wraplength=640, justify="left")
         self._alarm_shown = False
         f.columnconfigure(4, weight=1)
         self._sync_mic_widgets()
