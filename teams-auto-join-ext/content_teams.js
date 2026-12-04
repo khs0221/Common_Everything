@@ -369,8 +369,8 @@
     try {
       const title = activeAutoJoin.title || "회의";
 
-      // If joining by ID inside Teams web and not submitted yet
-      if (activeAutoJoin.joinMode === "id" && !activeAutoJoin.idSubmitted) {
+      // If joining by ID inside Teams web and not submitted yet (top frame only)
+      if (window.top === window && activeAutoJoin.joinMode === "id" && !activeAutoJoin.idSubmitted) {
         const ok = await runJoinByIdInTeams(activeAutoJoin);
         if (!ok) {
           chrome.runtime.sendMessage({
@@ -383,7 +383,7 @@
       }
 
       // Wait for pre-join screen and click Join now with mic/camera OFF
-      const deadline = Date.now() + 60000;
+      const deadline = Date.now() + 90000;
       let clickedContinueWeb = false;
 
       while (Date.now() < deadline) {
@@ -420,9 +420,20 @@
           continue;
         }
 
-        const joinBtn =
+        let joinBtn =
           findFirstVisible(['[data-tid="prejoin-join-button"]']) ||
           findClickableByText(["지금 참가", "join now"], document, 'button, [role="button"]');
+
+        // Under Win+L lock screen Chrome may report 0x0 rects while occluded; fall back to DOM presence for explicit prejoin button
+        if (!joinBtn && document.hidden) {
+          const rawBtn = document.querySelector('[data-tid="prejoin-join-button"]');
+          if (rawBtn) {
+            const st = window.getComputedStyle(rawBtn);
+            if (st.display !== "none" && st.visibility !== "hidden") {
+              joinBtn = rawBtn;
+            }
+          }
+        }
 
         if (joinBtn && !joinBtn.disabled) {
           await setMediaToggle(
@@ -477,11 +488,20 @@
         await sleep(1000);
       }
 
-      chrome.runtime.sendMessage({
-        type: "JOIN_FAILED",
-        meetingId: activeAutoJoin.meetingId,
-        error: "프리조인 화면('지금 참가' 버튼)이 나타나지 않았습니다."
-      });
+      // Only report failure from top frame so sub-frames don't prematurely abort
+      if (window.top === window) {
+        const vis = document.visibilityState;
+        const btnSample = Array.from(document.querySelectorAll("button"))
+          .map((b) => (b.innerText || b.getAttribute("aria-label") || "").trim())
+          .filter(Boolean)
+          .slice(0, 8)
+          .join(", ");
+        chrome.runtime.sendMessage({
+          type: "JOIN_FAILED",
+          meetingId: activeAutoJoin.meetingId,
+          error: `프리조인 화면('지금 참가' 버튼)이 나타나지 않았습니다. (상태: ${vis}, 버튼: ${btnSample || "없음"})`
+        });
+      }
     } finally {
       isRunning = false;
     }
