@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--selftest", action="store_true")
     p.add_argument("--selftest-out", default=None)
     p.add_argument("--fake-devices", action="store_true")
+    p.add_argument("--minimized", action="store_true")
     args = p.parse_args(argv)
     if args.selftest:
         had_console = sys.stdout is not None
@@ -54,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from mrec import gui
 
-        return gui.main()
+        return gui.main(minimized=args.minimized)
     except Exception:
         import logging
         import traceback
