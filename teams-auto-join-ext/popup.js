@@ -99,6 +99,7 @@ async function renderState() {
           m.joinMode === "id"
             ? `회의 ID: ${m.meetingCode}${m.passcode ? " · 암호 입력됨" : ""}`
             : m.url;
+        const mediaDisp = `카메라 ${m.cameraOn ? "ON" : "OFF"} · 마이크 ${m.micOn ? "ON" : "OFF"}`;
         const canJoin = ["scheduled", "failed", "completed"].includes(m.status);
         const canLeave = ["joining", "joined"].includes(m.status);
 
@@ -108,7 +109,7 @@ async function renderState() {
               <div class="meeting-title">${escapeHtml(m.title)}</div>
               <span class="${badgeClass}">${escapeHtml(statusLabel)}</span>
             </div>
-            <div class="meta">${escapeHtml(startDisp)}${escapeHtml(endDisp)} · ${m.joinEarlyMinutes}분 전 · ${escapeHtml(recLabel)}</div>
+            <div class="meta">${escapeHtml(startDisp)}${escapeHtml(endDisp)} · ${m.joinEarlyMinutes}분 전 · ${escapeHtml(recLabel)} · ${mediaDisp}</div>
             <div class="target" title="${escapeHtml(target)}">${escapeHtml(target)}</div>
             ${m.statusMessage ? `<div class="msg">${escapeHtml(m.statusMessage)}</div>` : ""}
             <div class="actions">
@@ -172,6 +173,8 @@ document.addEventListener("DOMContentLoaded", () => {
         meetingCode: currentJoinMode === "id" ? document.getElementById("meetingCode").value : "",
         passcode: currentJoinMode === "id" ? document.getElementById("passcode").value : "",
         url: currentJoinMode === "url" ? document.getElementById("url").value : "",
+        cameraOn: document.getElementById("cameraMode").value === "on",
+        micOn: document.getElementById("micMode").value === "on",
         startTime,
         endTime,
         joinEarlyMinutes: Number(document.getElementById("joinEarly").value),

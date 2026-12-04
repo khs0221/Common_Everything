@@ -68,7 +68,7 @@
     chrome.runtime.sendMessage({ type: "CONTENT_LOG", level, message }).catch(() => {});
   }
 
-  function turnToggleOff(selectors, label, title) {
+  function setMediaToggle(selectors, desiredOn, label, title) {
     const el = findFirstVisible(selectors);
     if (!el) return;
 
@@ -86,11 +86,12 @@
       (titleAttr.includes("mute") && !titleAttr.includes("unmute")) ||
       (ariaLabel.includes("끄기") && !ariaLabel.includes("켜기"));
 
-    if (isOn) {
+    const targetLabel = desiredOn ? "ON" : "OFF";
+    if (isOn !== desiredOn) {
       el.click();
-      log("INFO", `[${title}] ${label} OFF 전환 완료`);
+      log("INFO", `[${title}] ${label} ${targetLabel} 전환 완료`);
     } else {
-      log("INFO", `[${title}] ${label} OFF 상태 확인`);
+      log("INFO", `[${title}] ${label} ${targetLabel} 상태 확인`);
     }
   }
 
@@ -360,23 +361,25 @@
           findClickableByText(["지금 참가", "join now"], document, 'button, [role="button"]');
 
         if (joinBtn && !joinBtn.disabled) {
-          turnToggleOff(
+          setMediaToggle(
             [
               '[data-tid="toggle-video"]',
               'button[aria-label*="카메라"]',
               'button[aria-label*="Camera"]',
               'input[data-tid="toggle-video"]'
             ],
+            Boolean(activeAutoJoin.cameraOn),
             "카메라",
             title
           );
-          turnToggleOff(
+          setMediaToggle(
             [
               '[data-tid="toggle-mute"]',
               'button[aria-label*="마이크"]',
               'button[aria-label*="Mic"]',
               'input[data-tid="toggle-mute"]'
             ],
+            Boolean(activeAutoJoin.micOn),
             "마이크",
             title
           );
