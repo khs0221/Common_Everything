@@ -6,13 +6,27 @@
     if (!el) return false;
     const rect = el.getBoundingClientRect();
     const style = window.getComputedStyle(el);
-    return (
+    if (
       rect.width > 0 &&
       rect.height > 0 &&
       style.visibility !== "hidden" &&
       style.display !== "none" &&
       style.opacity !== "0"
-    );
+    ) {
+      return true;
+    }
+    // Fluent UI checkbox switches often hide the native <input> with opacity:0 inside a visible wrapper
+    if (el.tagName === "INPUT" && (el.type === "checkbox" || el.getAttribute("role") === "switch") && el.parentElement) {
+      const pRect = el.parentElement.getBoundingClientRect();
+      const pStyle = window.getComputedStyle(el.parentElement);
+      return (
+        pRect.width > 0 &&
+        pRect.height > 0 &&
+        pStyle.visibility !== "hidden" &&
+        pStyle.display !== "none"
+      );
+    }
+    return false;
   }
 
   function findFirstVisible(selectors, root = document) {
@@ -68,27 +82,77 @@
     chrome.runtime.sendMessage({ type: "CONTENT_LOG", level, message }).catch(() => {});
   }
 
-  function setMediaToggle(selectors, desiredOn, label, title) {
-    const el = findFirstVisible(selectors);
-    if (!el) return;
-
+  function detectMediaIsOn(el) {
     const ariaChecked = (el.getAttribute("aria-checked") || "").toLowerCase();
     const ariaPressed = (el.getAttribute("aria-pressed") || "").toLowerCase();
-    const titleAttr = (el.getAttribute("title") || "").toLowerCase();
-    const ariaLabel = (el.getAttribute("aria-label") || "").toLowerCase();
+    const textHint = (
+      (el.getAttribute("title") || "") +
+      " " +
+      (el.getAttribute("aria-label") || "")
+    ).toLowerCase();
 
-    const isOn =
-      ariaChecked === "true" ||
-      ariaPressed === "true" ||
-      titleAttr.includes("끄기") ||
-      titleAttr.includes("음소거") ||
-      titleAttr.includes("turn camera off") ||
-      (titleAttr.includes("mute") && !titleAttr.includes("unmute")) ||
-      (ariaLabel.includes("끄기") && !ariaLabel.includes("켜기"));
+    // Explicit action labels take precedence (action text describes what clicking WILL do)
+    if (
+      textHint.includes("음소거 해제") ||
+      textHint.includes("unmute") ||
+      textHint.includes("켜기") ||
+      textHint.includes("turn camera on") ||
+      textHint.includes("turn mic on") ||
+      textHint.includes("turn microphone on")
+    ) {
+      return false; // Currently OFF
+    }
 
+    if (
+      (textHint.includes("음소거") && !textHint.includes("해제")) ||
+      (textHint.includes("mute") && !textHint.includes("unmute")) ||
+      (textHint.includes("끄기") && !textHint.includes("켜기")) ||
+      textHint.includes("turn camera off") ||
+      textHint.includes("turn mic off") ||
+      textHint.includes("turn microphone off")
+    ) {
+      return true; // Currently ON
+    }
+
+    // Fallback to switch/checkbox boolean state
+    if (ariaChecked === "true" || ariaChecked === "false") {
+      return ariaChecked === "true";
+    }
+    if (ariaPressed === "true" || ariaPressed === "false") {
+      return ariaPressed === "true";
+    }
+    if (typeof el.checked === "boolean") {
+      return el.checked;
+    }
+    return null;
+  }
+
+  async function setMediaToggle(selectors, desiredOn, label, title) {
+    const el = findFirstVisible(selectors);
+    if (!el) {
+      log("WARN", `[${title}] ${label} 토글 버튼을 찾지 못했습니다.`);
+      return;
+    }
+
+    const isOn = detectMediaIsOn(el);
     const targetLabel = desiredOn ? "ON" : "OFF";
+
+    if (isOn === null) {
+      log("WARN", `[${title}] ${label} 현재 상태를 판별할 수 없어 클릭을 건너뜁니다.`);
+      return;
+    }
+
     if (isOn !== desiredOn) {
       el.click();
+      await sleep(350);
+      // Verify toggle actually changed; if not, try clicking wrapper switch/label
+      if (detectMediaIsOn(el) !== desiredOn) {
+        const wrapper = el.closest('[role="switch"], label, button');
+        if (wrapper && wrapper !== el) {
+          wrapper.click();
+          await sleep(300);
+        }
+      }
       log("INFO", `[${title}] ${label} ${targetLabel} 전환 완료`);
     } else {
       log("INFO", `[${title}] ${label} ${targetLabel} 상태 확인`);
@@ -361,30 +425,46 @@
           findClickableByText(["지금 참가", "join now"], document, 'button, [role="button"]');
 
         if (joinBtn && !joinBtn.disabled) {
-          setMediaToggle(
+          await setMediaToggle(
             [
               '[data-tid="toggle-video"]',
+              '[data-tid*="toggle-video"]',
+              '[role="switch"][aria-label*="카메라"]',
+              '[role="switch"][aria-label*="Camera" i]',
+              '[role="switch"][aria-label*="비디오"]',
+              '[role="switch"][aria-label*="Video" i]',
+              'input[type="checkbox"][aria-label*="카메라"]',
+              'input[type="checkbox"][aria-label*="Camera" i]',
               'button[aria-label*="카메라"]',
-              'button[aria-label*="Camera"]',
-              'input[data-tid="toggle-video"]'
+              'button[aria-label*="Camera" i]'
             ],
             Boolean(activeAutoJoin.cameraOn),
             "카메라",
             title
           );
-          setMediaToggle(
+          await setMediaToggle(
             [
               '[data-tid="toggle-mute"]',
+              '[data-tid*="toggle-mute"]',
+              '[data-tid*="mic-toggle"]',
+              '[role="switch"][aria-label*="마이크"]',
+              '[role="switch"][aria-label*="Mic" i]',
+              '[role="switch"][aria-label*="음소거"]',
+              '[role="switch"][aria-label*="Mute" i]',
+              'input[type="checkbox"][aria-label*="마이크"]',
+              'input[type="checkbox"][aria-label*="Mic" i]',
+              'input[type="checkbox"][aria-label*="음소거"]',
               'button[aria-label*="마이크"]',
-              'button[aria-label*="Mic"]',
-              'input[data-tid="toggle-mute"]'
+              'button[aria-label*="Mic" i]',
+              'button[aria-label*="음소거"]',
+              'button[aria-label*="Mute" i]'
             ],
             Boolean(activeAutoJoin.micOn),
             "마이크",
             title
           );
 
-          await sleep(700);
+          await sleep(600);
           joinBtn.click();
 
           chrome.runtime.sendMessage({
