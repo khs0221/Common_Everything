@@ -265,6 +265,30 @@
       padding: 7px 9px;
       margin-bottom: 10px;
     }
+
+    .day-picker {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+    }
+
+    .day-btn {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 6px 0;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+    }
+
+    .day-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
   </style>
 </head>
 <body>
@@ -372,8 +396,22 @@
               <option value="none" selected>1회만</option>
               <option value="daily">매일</option>
               <option value="weekdays">평일 (월~금)</option>
-              <option value="weekly">매주</option>
+              <option value="weekly">매주 같은 요일</option>
+              <option value="custom_days">요일 선택 (월·수·금 등)</option>
             </select>
+          </div>
+        </div>
+
+        <div id="customDaysGroup" class="form-group hidden">
+          <label>반복할 요일 선택</label>
+          <div class="day-picker" id="dayPicker">
+            <button type="button" class="day-btn" data-day="1">월</button>
+            <button type="button" class="day-btn" data-day="2">화</button>
+            <button type="button" class="day-btn" data-day="3">수</button>
+            <button type="button" class="day-btn" data-day="4">목</button>
+            <button type="button" class="day-btn" data-day="5">금</button>
+            <button type="button" class="day-btn" data-day="6">토</button>
+            <button type="button" class="day-btn" data-day="0">일</button>
           </div>
         </div>
 

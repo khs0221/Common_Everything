@@ -117,6 +117,19 @@ function buildNextRecurrence(meeting) {
   } else if (meeting.recurrence === "weekdays") {
     const day = start.getDay(); // 0=Sun, 5=Fri, 6=Sat
     addDays = day === 5 ? 3 : day === 6 ? 2 : 1;
+  } else if (meeting.recurrence === "custom_days") {
+    const days = Array.isArray(meeting.recurrenceDays)
+      ? meeting.recurrenceDays.map(Number).filter((d) => d >= 0 && d <= 6)
+      : [];
+    if (days.length === 0) return null;
+    for (let offset = 1; offset <= 7; offset += 1) {
+      const candidateDay = (start.getDay() + offset) % 7;
+      if (days.includes(candidateDay)) {
+        addDays = offset;
+        break;
+      }
+    }
+    if (addDays === 0) return null;
   } else {
     return null;
   }
@@ -144,6 +157,7 @@ function buildNextRecurrence(meeting) {
     endTime: nextEnd,
     joinEarlyMinutes: meeting.joinEarlyMinutes,
     recurrence: meeting.recurrence,
+    recurrenceDays: Array.isArray(meeting.recurrenceDays) ? meeting.recurrenceDays : [],
     status: "scheduled",
     statusMessage: "반복 회의 자동 예약됨",
     tabId: null,
@@ -394,6 +408,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         endTime: msg.payload.endTime || null,
         joinEarlyMinutes: Number(msg.payload.joinEarlyMinutes ?? 1),
         recurrence: msg.payload.recurrence || "none",
+        recurrenceDays: Array.isArray(msg.payload.recurrenceDays) ? msg.payload.recurrenceDays : [],
         status: "scheduled",
         statusMessage: "예약됨",
         tabId: null,
@@ -427,6 +442,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       target.endTime = msg.payload.endTime || null;
       target.joinEarlyMinutes = Number(msg.payload.joinEarlyMinutes ?? 1);
       target.recurrence = msg.payload.recurrence || "none";
+      target.recurrenceDays = Array.isArray(msg.payload.recurrenceDays) ? msg.payload.recurrenceDays : [];
       target.status = "scheduled";
       target.statusMessage = "예약 수정됨";
 

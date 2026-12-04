@@ -10,8 +10,12 @@ const RECURRENCE_LABELS = {
   none: "1회",
   daily: "매일",
   weekdays: "평일",
-  weekly: "매주"
+  weekly: "매주",
+  custom_days: "요일선택"
 };
+
+const DAY_NAMES = { 1: "월", 2: "화", 3: "수", 4: "목", 5: "금", 6: "토", 0: "일" };
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 let currentJoinMode = "id";
 let editingMeetingId = null;
@@ -31,6 +35,41 @@ function escapeHtml(str) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function getSelectedDays() {
+  const days = [];
+  document.querySelectorAll("#dayPicker .day-btn.active").forEach((btn) => {
+    days.push(Number(btn.dataset.day));
+  });
+  return DAY_ORDER.filter((d) => days.includes(d));
+}
+
+function setSelectedDays(days) {
+  const set = new Set((days || []).map(Number));
+  document.querySelectorAll("#dayPicker .day-btn").forEach((btn) => {
+    btn.classList.toggle("active", set.has(Number(btn.dataset.day)));
+  });
+}
+
+function syncCustomDaysVisibility() {
+  const isCustom = document.getElementById("recurrence").value === "custom_days";
+  document.getElementById("customDaysGroup").classList.toggle("hidden", !isCustom);
+  if (isCustom && getSelectedDays().length === 0) {
+    const startVal = document.getElementById("startTime").value;
+    const base = startVal ? new Date(startVal) : new Date();
+    if (!Number.isNaN(base.getTime())) {
+      setSelectedDays([base.getDay()]);
+    }
+  }
+}
+
+function formatRecurrenceLabel(m) {
+  if (m.recurrence === "custom_days" && Array.isArray(m.recurrenceDays) && m.recurrenceDays.length > 0) {
+    const ordered = DAY_ORDER.filter((d) => m.recurrenceDays.map(Number).includes(d));
+    return `매주(${ordered.map((d) => DAY_NAMES[d]).join("·")})`;
+  }
+  return RECURRENCE_LABELS[m.recurrence] || m.recurrence;
 }
 
 function setJoinMode(mode) {
@@ -79,6 +118,8 @@ function startEditMeeting(meetingId) {
   document.getElementById("shutdownOnLeave").checked = Boolean(m.shutdownOnLeave);
   document.getElementById("joinEarly").value = String(m.joinEarlyMinutes ?? 1);
   document.getElementById("recurrence").value = m.recurrence || "none";
+  setSelectedDays(m.recurrenceDays || []);
+  syncCustomDaysVisibility();
 
   document.getElementById("formHeading").textContent = "회의 예약 수정";
   document.getElementById("btnSubmit").textContent = "수정 저장";
@@ -98,6 +139,8 @@ function exitEditMode() {
   document.getElementById("shutdownOnLeave").checked = false;
   document.getElementById("joinEarly").value = "1";
   document.getElementById("recurrence").value = "none";
+  setSelectedDays([]);
+  syncCustomDaysVisibility();
   setStartOffset(10);
 
   document.getElementById("formHeading").textContent = "새 회의 예약";
@@ -155,7 +198,7 @@ async function renderState() {
       .map((m) => {
         const badgeClass = `badge badge-${m.status}`;
         const statusLabel = STATUS_LABELS[m.status] || m.status;
-        const recLabel = RECURRENCE_LABELS[m.recurrence] || m.recurrence;
+        const recLabel = formatRecurrenceLabel(m);
         const startDisp = (m.startTime || "").replace("T", " ");
         const endDisp = m.endTime ? ` ~ ${m.endTime.replace("T", " ")}` : " (수동 퇴장)";
         const target =
@@ -213,6 +256,12 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btnClearEnd").addEventListener("click", () => {
     document.getElementById("endTime").value = "";
   });
+  document.getElementById("recurrence").addEventListener("change", syncCustomDaysVisibility);
+  document.getElementById("dayPicker").addEventListener("click", (e) => {
+    const btn = e.target.closest(".day-btn");
+    if (!btn) return;
+    btn.classList.toggle("active");
+  });
   document.getElementById("btnCancelEdit").addEventListener("click", exitEditMode);
   document.getElementById("btnRefresh").addEventListener("click", () => {
     renderState();
@@ -255,6 +304,13 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
+    const recurrence = document.getElementById("recurrence").value;
+    const recurrenceDays = recurrence === "custom_days" ? getSelectedDays() : [];
+    if (recurrence === "custom_days" && recurrenceDays.length === 0) {
+      alert("반복할 요일을 1개 이상 선택해 주세요.");
+      return;
+    }
+
     const payload = {
       title: document.getElementById("title").value,
       joinMode: currentJoinMode,
@@ -267,7 +323,8 @@ document.addEventListener("DOMContentLoaded", () => {
       startTime,
       endTime,
       joinEarlyMinutes: Number(document.getElementById("joinEarly").value),
-      recurrence: document.getElementById("recurrence").value
+      recurrence,
+      recurrenceDays
     };
 
     if (editingMeetingId) {
