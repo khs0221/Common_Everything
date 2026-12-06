@@ -105,3 +105,5 @@ dividend-backtest/
 - **벤치마크 기준:** `colab_backtest` 구버전의 KOSPI는 가격지수(PR)이며, `06~09번` 21년 통일 엔진은 배당 재투자 포함 **KOSPI TR(Total Return)** 기준으로 공정 비교합니다.
 
 * `notebooks/colab_kr_smallcap_liquidity_ab.ipynb` — 21.6년 KRX 소형주(시총 3,000억 vs 1,000억)·유동성 A/B 및 실전정합 검증 (`KOSPI TR` 06~08번 100% 일치)
+* `notebooks/colab_b_cycle_rotation_21y.ipynb` — B층(반도체·AI) 사이클 출구·주도주 로테이션 21년 검증 (본업 안착 A50/C50 출구 1순위 검증)
+
