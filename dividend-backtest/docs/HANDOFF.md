@@ -137,3 +137,13 @@
 * **06번 (`colab_kr_20y_krx_10y_rolling.ipynb`)**: TOP 3 / 04번 적용중 하이라이트 및 모바일 HTML `top3-box` 파서 동기화.
 * **07번 (`colab_kr_20y_krx_blind_stress.ipynb`)**: 과열 익절 세부 조건 4종 비교(`overval`, `overval_cape3`, `overval_both`, `overval_pbr3`), 04번 실전정합 결합 검증, 실제 발동 종목 1년 후 수익률 적중률 검증 동기화.
 
+## 2026-12-05 동기화 및 v2·모바일 HTML 패치 내역 (`04` · `11`번)
+
+* **신규 노트북 추가 (`notebooks/colab_b_cycle_rotation_21y.ipynb`)**: 11번 B층(반도체·AI) 사이클 출구·주도주 로테이션 21년 검증 추가(강세 구간 한·미 반도체 유지 vs 확정 EPS 감소 매도 선반영 함정 vs 본업 안착 A50/C50 출구 1순위 비교, 한국 대장주 로테이션·코스피200 ETF 중복 기각).
+* **04번 (`colab_screener.ipynb`) v2 고도화 및 모바일 HTML 패치 반영**:
+  * 업종분리 절대밸류(30%) + 저변동(30%) + 통합 총주주환원수익률(올해 배당률+3년 평균 순자사주 소각수익률, 40%) 알파점수 개편, 밸류업 금융주 절대 저평가 구간(`PER≤10 & PBR≤1.0`) 9번 상대 WARN → 중간 완화, 총환원형(자사주 소각 중심) 별도 레이더(`TR_RADAR_VIEW`) 분리 추가.
+  * Cell 5 `merge_long_quarters` DART+네이버 최종 병합 후 분기 매출 이상치 2차 방어(`_sanitized_rev`) 및 Cell 6 `_build_strength_caution` `forward_sh_yield` 우선 참조 통일.
+  * Cell 8·9 `(55%)(상한 55%)` 변동성 상한 중복 표기 제거(`.removesuffix`).
+  * Cell 9 모바일 HTML 패치: `.seg-bar` 5탭 1줄 정렬(`repeat(5,minmax(0,1fr))` + `min-width:0; text-overflow:ellipsis`), `_mob_clean_str` + JS 이중 가드로 `nan`/`None` 문자열 0건화(`plan_df` 포함), `<span class="dq-d">` 분할 파싱으로 `qItems` 괄호 미닫힘/YoY 중복 0건화, 상세시트 `"-억"` 방어, Self-Check 4항목(`candidates` + `holdings` 전수 검사) 보강.
+
+
