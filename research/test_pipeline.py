@@ -165,6 +165,37 @@ class TestPipeline(unittest.TestCase):
         self.assertEqual(res["sentiment"], "중립")
         self.assertEqual(res["summary"], cs.FALLBACK_SUMMARY)
 
+    def test_rule_based_summarizer_without_gemini_api(self) -> None:
+        dividend_body = (
+            "1. 배당구분 분기배당 3. 1주당 배당금(원) 보통주식 4,601 종류주식 4,601 "
+            "4. 시가배당률(%) 보통주식 1.7 종류주식 2.2 "
+            "5. 배당금총액(원) 30,003,024,457,217 6. 배당기준일 2026-09-30 7. 배당금지급 예정일자 2026-11-27"
+        )
+        res_div = cs.summarize_with_gemini(
+            stock_name="삼성전자",
+            report_nm="현금ㆍ현물배당결정",
+            rcept_dt="2026-10-29",
+            body_text=dividend_body,
+            api_key="",
+        )
+        self.assertEqual(res_div["category"], "배당")
+        self.assertEqual(res_div["sentiment"], "호재")
+        self.assertEqual(len(res_div["summary"]), 3)
+        self.assertIn("4,601원", res_div["summary"][0])
+        self.assertIn("30.00조원", res_div["summary"][1])
+        self.assertIn("2026-09-30", res_div["summary"][2])
+
+        burn_body = (
+            "1. 소각할 주식의 종류와 수 보통주식 (주) 1,291,274 종류주식 (주) 1,214,332 "
+            "4. 소각예정금액(원) 789,137,013,100 6. 소각할 주식의 취득방법 기취득 자기주식 "
+            "7. 소각 예정일 2026-08-31"
+        )
+        res_burn = cs.summarize_rule_based("주식소각결정", burn_body)
+        self.assertEqual(res_burn["category"], "자사주")
+        self.assertEqual(res_burn["sentiment"], "호재")
+        self.assertIn("1,291,274주", res_burn["summary"][0])
+        self.assertIn("7,891.4억원", res_burn["summary"][1])
+
     def test_schema_validation_and_no_personal_asset_fields(self) -> None:
         required_keys = {
             "rcept_no",

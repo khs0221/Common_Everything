@@ -318,6 +318,288 @@ def normalize_llm_result(raw: dict[str, Any], report_nm: str, source_hint: str =
     }
 
 
+def _format_krw_amount(raw_num: str) -> str:
+    """원 단위 숫자 문자열을 조/억원 단위로 읽기 쉽게 변환한다."""
+    digits = re.sub(r"[^0-9]", "", raw_num or "")
+    if not digits:
+        return raw_num.strip()
+    val = int(digits)
+    if val >= 10**12:
+        return f"{val / 10**12:,.2f}조원"
+    if val >= 10**8:
+        return f"{val / 10**8:,.1f}억원"
+    if val >= 10**4:
+        return f"{val / 10**4:,.0f}만원"
+    return f"{val:,}원"
+
+
+def _compact_spaces(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def _extract_field(text: str, pattern: str) -> str:
+    m = re.search(pattern, text, re.IGNORECASE)
+    if not m:
+        return ""
+    val = _compact_spaces(m.group(1))
+    return "" if val in ("-", "—", "해당없음", "미해당") else val
+
+
+def _extract_meaningful_sentences(text: str, limit: int = 3) -> list[str]:
+    """보일러플레이트·면책조항·주소/전화 등을 제외하고 핵심 문장을 최대 limit개 발췌한다."""
+    skip_markers = (
+        "금융감독원장",
+        "작성책임자",
+        "본점소재지",
+        "대표이사",
+        "배경 사진",
+        "외부감사인의 회계",
+        "예측정보",
+        "양지하시기 바랍니다",
+        "한국채택국제회계기준",
+        "유의사항",
+        "목차",
+        "전 화",
+        "전화",
+        "홈페이지",
+        "공정거래위원회 신고대상",
+        "사외이사 참석여부",
+        "독립(사외)이사",
+        "신고의무 사항",
+        "과거가 아닌 미래",
+        "불확실성에는",
+        "달라질 수 있",
+        "향후 변경될 수",
+        "표현상으로는",
+        "중대한 차이가",
+        "수원시",
+        "특별시",
+        "광역시",
+        "경기도",
+        "도로명",
+        "우편번호",
+        "기재정정",
+        "적자전환 시",
+    )
+    cleaned = re.sub(r"\[p\.\d+\]", "\n", text or "")
+    raw_lines = [ln.strip(" -•·※\t") for ln in re.split(r"[\n\r]+|(?<=\.)\s+", cleaned)]
+    picked: list[str] = []
+    seen: set[str] = set()
+    for ln in raw_lines:
+        ln = _compact_spaces(ln)
+        if len(ln) < 18:
+            continue
+        if any(m in ln for m in skip_markers):
+            continue
+        # DART 상단 반복 헤더(예: '삼성전자/공시명/(2026.10.29)...') 및 전화번호 패턴 제외
+        if re.search(r"/\(\d{4}\.\d{2}\.\d{2}\)", ln) or re.search(r"\d{2,3}-\d{3,4}-\d{4}", ln):
+            continue
+        if re.fullmatch(r"[\d\s.,:%\-+/()]+", ln):
+            continue
+        short = ln[:115] + ("…" if len(ln) > 115 else "")
+        if short not in seen:
+            seen.add(short)
+            picked.append(short)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def summarize_rule_based(
+    report_nm: str,
+    body_text: str = "",
+    source_hint: str = "",
+) -> dict[str, Any]:
+    """Gemini API 없이 DART 공시·IR 원문 텍스트에서 규칙 기반으로 핵심 3줄 요약을 생성한다."""
+    category = infer_category(report_nm, source_hint)
+    sentiment = "중립"
+    raw = (body_text or "").strip()
+    if not raw:
+        return {
+            "category": category,
+            "sentiment": sentiment,
+            "summary": list(FALLBACK_SUMMARY),
+        }
+
+    flat = _compact_spaces(raw)
+    norm_title = _normalize_title(report_nm)
+    lines: list[str] = []
+
+    # 1) 현금·현물배당 결정
+    if category == "배당" and "배당" in norm_title:
+        div_type = _extract_field(flat, r"1\.\s*배당구분\s+([가-힣A-Za-z]+배당)")
+        dps_common = _extract_field(flat, r"1주당\s*배당금\s*\(원\)\s*보통주식\s*([\d,]+)")
+        dps_pref = _extract_field(flat, r"1주당\s*배당금\s*\(원\).*?종류주식\s*([\d,]+)")
+        yld_common = _extract_field(flat, r"시가배당률\s*\(%\)\s*보통주식\s*([\d.]+)")
+        yld_pref = _extract_field(flat, r"시가배당률\s*\(%\).*?종류주식\s*([\d.]+)")
+        total_amt = _extract_field(flat, r"배당금총액\s*\(원\)\s*([\d,]+)")
+        record_dt = _extract_field(flat, r"배당기준일\s*(\d{4}-\d{2}-\d{2})")
+        pay_dt = _extract_field(flat, r"배당금지급\s*예정일자\s*(\d{4}-\d{2}-\d{2})")
+
+        if dps_common or dps_pref:
+            parts = []
+            if dps_common:
+                parts.append(f"보통주 {dps_common}원" + (f"(시가배당률 {yld_common}%)" if yld_common else ""))
+            if dps_pref:
+                parts.append(f"우선주 {dps_pref}원" + (f"(시가배당률 {yld_pref}%)" if yld_pref else ""))
+            prefix = f"{div_type} " if div_type else ""
+            lines.append(f"{prefix}1주당 배당금 " + " · ".join(parts) + " 결정")
+            dps_num = _parse_float(dps_common or dps_pref) or 0.0
+            sentiment = "호재" if dps_num > 0 else "주의"
+        if total_amt:
+            lines.append(f"배당금 총액 {_format_krw_amount(total_amt)} 규모")
+        date_parts = []
+        if record_dt:
+            date_parts.append(f"배당기준일 {record_dt}")
+        if pay_dt:
+            date_parts.append(f"지급예정일 {pay_dt}")
+        if date_parts:
+            lines.append(" · ".join(date_parts))
+
+    # 2) 주식소각 결정
+    elif "소각" in norm_title:
+        cnt_common = _extract_field(flat, r"소각할\s*주식의\s*종류와\s*수\s*보통주식\s*\(?주\)?\s*([\d,]+)")
+        cnt_pref = _extract_field(flat, r"소각할\s*주식의\s*종류와\s*수.*?종류주식\s*\(?주\)?\s*([\d,]+)")
+        burn_amt = _extract_field(flat, r"소각예정금액\s*\(원\)\s*([\d,]+)")
+        burn_dt = _extract_field(flat, r"소각\s*예정일\s*(\d{4}-\d{2}-\d{2})")
+        method = _extract_field(flat, r"소각할\s*주식의\s*취득방법\s*([가-힣A-Za-z0-9\s]+?)\s*(?:7\.|소각)")
+
+        cnt_parts = []
+        if cnt_common and cnt_common != "0":
+            cnt_parts.append(f"보통주 {cnt_common}주")
+        if cnt_pref and cnt_pref != "0":
+            cnt_parts.append(f"종류주 {cnt_pref}주")
+        if cnt_parts:
+            lines.append("자사주 소각 규모: " + " · ".join(cnt_parts))
+        if burn_amt:
+            lines.append(f"소각 예정금액 {_format_krw_amount(burn_amt)}" + (f" ({method})" if method else ""))
+        if burn_dt:
+            lines.append(f"소각 예정일 {burn_dt} — 발행주식수 축소로 주당가치 제고")
+        if lines:
+            sentiment = "호재"
+
+    # 3) 자기주식 취득/신탁계약/취득결과
+    elif category == "자사주":
+        amt = _extract_field(
+            flat,
+            r"(?:취득예정금액|계약금액|취득가액\s*총액)\s*\(?원\)?\s*(?:보통주식\s*)?([\d,]{6,})",
+        )
+        shares = _extract_field(
+            flat,
+            r"(?:취득예정주식|취득예정수량|취득수량).*?보통주식\s*\(?주\)?\s*([\d,]+)",
+        )
+        period_m = re.search(
+            r"(\d{4}[-년.\s]+\d{1,2}[-월.\s]+\d{1,2}일?)\s*(?:부터|~|-)\s*(\d{4}[-년.\s]+\d{1,2}[-월.\s]+\d{1,2}일?)",
+            flat,
+        )
+        purpose = _extract_field(flat, r"(?:취득목적|계약체결\s*목적)\s*([가-힣A-Za-z0-9,\s·ㆍ()]+?)(?:\s*\d+\.|$)")
+
+        if amt:
+            lines.append(f"자기주식 관련 금액 {_format_krw_amount(amt)} 규모")
+        if shares:
+            lines.append(f"대상 주식수 보통주 {shares}주")
+        if period_m:
+            lines.append(f"진행 기간: {_compact_spaces(period_m.group(1))} ~ {_compact_spaces(period_m.group(2))}")
+        if purpose and len(lines) < 3:
+            lines.append(f"목적: {purpose[:80]}")
+        if ("취득" in norm_title or "신탁" in norm_title) and "임직원" not in (purpose or ""):
+            sentiment = "호재" if ("소각" in flat or "주주가치" in flat or "이익소각" in flat) else "중립"
+
+    # 4) 기업가치 제고 계획 / 밸류업
+    elif "기업가치제고" in norm_title or "밸류업" in norm_title:
+        plan_nm = _extract_field(flat, r"1\.\s*계획서\s*명칭\s*(.+?)\s*2\.\s*주요\s*내용")
+        main_body = _extract_field(flat, r"2\.\s*주요\s*내용\s*(.+?)\s*(?:3\.\s*조세특례|3\.\s*기타|$)")
+        high_div = _extract_field(flat, r"고배당기업\s*여부\s*([가-힣A-Za-z]+)")
+        if plan_nm:
+            lines.append(f"계획서: {plan_nm[:95]}")
+        if main_body:
+            for sent in _extract_meaningful_sentences(main_body, limit=2):
+                lines.append(sent)
+        if high_div and len(lines) < 3:
+            lines.append(f"조특법 고배당기업 해당 여부: {high_div}")
+        if any(k in flat for k in ("50%", "상향", "확대", "소각", "TSR")):
+            sentiment = "호재"
+
+    # 5) 기업설명회(IR) 개최
+    elif "기업설명회" in norm_title or (category == "IR" and "1. 일시 및 장소" in flat):
+        ir_dt = _extract_field(flat, r"1\.\s*일시\s*및\s*장소\s*일시\s*(\d{4}-\d{2}-\d{2}(?:\s*\d{2}:\d{2})?)")
+        ir_place = _extract_field(flat, r"1\.\s*일시\s*및\s*장소.*?장소\s+(.+?)\s*2\.\s*참가")
+        ir_target = _extract_field(flat, r"2\.\s*참가\s*대상자\s*(.+?)\s*3\.\s*개최목적")
+        ir_purpose = _extract_field(flat, r"3\.\s*개최목적\s*(.+?)\s*4\.\s*개최방법")
+        ir_content = _extract_field(flat, r"6\.\s*주요\s*설명회내용\(요약\)\s*(.+?)\s*7\.\s*결정일자")
+
+        if ir_dt or ir_place:
+            lines.append(f"일시·장소: {ir_dt}" + (f" / {ir_place[:55]}" if ir_place else ""))
+        if ir_target or ir_purpose:
+            desc = (f"대상: {ir_target[:35]} · " if ir_target else "") + (ir_purpose[:75] if ir_purpose else "")
+            lines.append(desc.strip(" ·"))
+        if ir_content:
+            lines.append(f"주요 내용: {ir_content[:105]}" + ("…" if len(ir_content) > 105 else ""))
+
+    # 6) 영업(잠정)실적 / 매출액또는손익구조
+    elif category == "실적":
+        revise_reason = _extract_field(flat, r"3\.\s*정정사유\s*(.+?)\s*4\.\s*정정사항")
+        if revise_reason:
+            lines.append(f"정정 사유: {revise_reason[:100]}")
+
+        # 정정 전/후 표 패턴 우선 탐색
+        m_rev_yoy = re.search(
+            r"전년동기대비증감율\s*\(%\)\s*-\s*매출액\(당해실적\).*?-\s*영업이익\(당해실적\).*?"
+            r"([\-+]?\d+\.\d+)\s+[\-+]?\d+\.\d+\s+([\-+]?\d+\.\d+)\s+[\-+]?\d+\.\d+\s+"
+            r"([\-+]?\d+\.\d+)\s+[\-+]?\d+\.\d+\s+([\-+]?\d+\.\d+)",
+            flat,
+        )
+        yoy_sales = ""
+        yoy_op = ""
+        if m_rev_yoy:
+            yoy_sales, yoy_op = m_rev_yoy.group(3), m_rev_yoy.group(4)
+        else:
+            # 일반 잠정실적·손익구조 표: 매출액/영업이익 뒤의 증감율(%) 추출 ('26.3Q 같은 분기 표기 제외)
+            m_s = re.search(r"매출액[^\n]{0,60}?증감비율[^\d\-+]{0,20}([\-+]?\d+(?:\.\d+)?)", flat)
+            m_o = re.search(r"영업이익[^\n]{0,60}?증감비율[^\d\-+]{0,20}([\-+]?\d+(?:\.\d+)?)", flat)
+            if m_s:
+                yoy_sales = m_s.group(1)
+            if m_o:
+                yoy_op = m_o.group(1)
+
+        if yoy_sales or yoy_op:
+            p = []
+            if yoy_sales:
+                p.append(f"매출액 YoY {yoy_sales}%")
+            if yoy_op:
+                p.append(f"영업이익 YoY {yoy_op}%")
+            lines.append("전년동기 대비 실적 변동: " + " · ".join(p))
+            op_val = _parse_float(yoy_op)
+            if op_val is not None:
+                if op_val >= 10.0:
+                    sentiment = "호재"
+                elif op_val <= -20.0:
+                    sentiment = "주의"
+
+        # 각주 설명('적자전환 시' 등)은 제외하고 실제 손익 변동 문구만 감지
+        if re.search(r"(?:영업이익|당기순이익).{0,25}적자전환(?!\s*시)", flat):
+            sentiment = "주의"
+            lines.append("실적 적자전환 언급 포함 — 세부 손익 원문 확인 필요")
+        elif re.search(r"(?:영업이익|당기순이익).{0,25}흑자전환(?!\s*시)", flat):
+            sentiment = "호재"
+            lines.append("실적 흑자전환 언급 포함 — 세부 손익 원문 확인 필요")
+
+    # 부족한 줄은 원문 핵심 문장 발췌로 3줄까지 보강
+    if len(lines) < 3:
+        for sent in _extract_meaningful_sentences(raw, limit=3 - len(lines)):
+            if sent not in lines:
+                lines.append(sent)
+
+    if not lines:
+        lines = [f"{report_nm} 공시가 접수되었습니다. 세부 수치 및 원문은 아래 링크에서 확인하세요."]
+
+    return {
+        "category": category,
+        "sentiment": sentiment,
+        "summary": lines[:3],
+    }
+
+
 def summarize_with_gemini(
     stock_name: str,
     report_nm: str,
@@ -329,16 +611,13 @@ def summarize_with_gemini(
 ) -> dict[str, Any]:
     """google-genai SDK로 공시·IR을 JSON 스키마(category, sentiment, summary)로 요약한다.
 
-    GEMINI_API_KEY가 없거나 API 호출이 실패해도 중단되지 않고 폴백 결과를 반환한다.
+    GEMINI_API_KEY가 없거나 API 호출이 실패해도 중단되지 않고,
+    원문이 있으면 규칙 기반 3줄 요약을, 원문도 없으면 안내 폴백을 반환한다.
     """
     key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
     model = (model_name or os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)).strip() or DEFAULT_GEMINI_MODEL
 
-    fallback = {
-        "category": infer_category(report_nm, source_hint),
-        "sentiment": "중립",
-        "summary": list(FALLBACK_SUMMARY),
-    }
+    fallback = summarize_rule_based(report_nm=report_nm, body_text=body_text, source_hint=source_hint)
 
     if not key:
         return fallback
@@ -347,7 +626,7 @@ def summarize_with_gemini(
         from google import genai
         from google.genai import types
     except ImportError:
-        print("[WARN] google-genai 패키지가 없어 폴백 요약을 저장합니다.", file=sys.stderr)
+        print("[WARN] google-genai 패키지가 없어 규칙 기반 요약을 저장합니다.", file=sys.stderr)
         return fallback
 
     excerpt = (body_text or "").strip()[:MAX_DOC_CHARS]
