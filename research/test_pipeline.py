@@ -274,6 +274,101 @@ class TestPipeline(unittest.TestCase):
             self.assertTrue(ir_item["rcept_no"].startswith("IR-20261201-"))
             self.assertNotIn("role", ir_item)
 
+    def test_screener_watchlist_auto_selection_html_and_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            # 1) HTML 기반 테스트 (비금융 6개 + 금융 6개 + 미부합 999)
+            candidates = []
+            for i in range(1, 7):
+                candidates.append(
+                    {
+                        "name": f"비금융{i}",
+                        "ticker": f"10000{i}",
+                        "sector": "일반",
+                        "isFin": False,
+                        "alphaRank": i * 2 - 1,
+                    }
+                )
+                candidates.append(
+                    {
+                        "name": f"금융{i}",
+                        "ticker": f"20000{i}",
+                        "sector": "은행",
+                        "isFin": True,
+                        "alphaRank": i * 2,
+                    }
+                )
+            candidates.append(
+                {
+                    "name": "제외후보",
+                    "ticker": "999999",
+                    "sector": "일반",
+                    "isFin": False,
+                    "alphaRank": 999,
+                }
+            )
+            html_file = tmp_dir / "screener_mobile_latest.html"
+            html_file.write_text(
+                "<script>\nconst DATA = "
+                + json.dumps({"holdings": [{"name": "비밀보유"}], "candidates": candidates}, ensure_ascii=False)
+                + ";\n</script>",
+                encoding="utf-8",
+            )
+
+            out_watchlist = tmp_dir / "watchlist.json"
+            rc = cs.main(
+                [
+                    "--sync-watchlist",
+                    str(tmp_dir),
+                    "--sync-watchlist-only",
+                    "--watchlist",
+                    str(out_watchlist),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            selected = json.loads(out_watchlist.read_text(encoding="utf-8"))
+            self.assertEqual(len(selected), 10)
+            self.assertEqual([s["name"] for s in selected[:5]], [f"비금융{i}" for i in range(1, 6)])
+            self.assertEqual([s["name"] for s in selected[5:]], [f"금융{i}" for i in range(1, 6)])
+            for row in selected:
+                self.assertEqual(set(row.keys()), {"name", "stock_code", "dart_stock_code", "sector"})
+
+            # 2) CSV 기반 테스트 (금융 6 + 비금융 6 + 부분 부합 1)
+            csv_file = tmp_dir / "screener_candidates_2026-12-05.csv"
+            headers = [
+                "구분",
+                "종목명",
+                "티커",
+                "업종",
+                "종합",
+                "생존DNA",
+                "PER",
+                "PBR",
+                "밸류할인",
+                "배당률(FY)",
+                "환원수익률",
+                "변동성",
+                "유동성",
+                "체크포인트",
+                "분기실적",
+            ]
+            rows_csv = [",".join(headers)]
+            for i in range(1, 7):
+                rows_csv.append(
+                    f"신규,비금CSV{i},30000{i},일반,원칙 부합,통과,{5+i},{0.5+i*0.1:.1f},+20%,5.0%,{9-i:.1f}%,{25+i}%,양호,-,양호"
+                )
+                rows_csv.append(
+                    f"보유중,금융CSV{i},40000{i},은행,원칙 부합*,통과,{4+i},{0.4+i*0.1:.1f},+10%,5.0%,{9-i:.1f}%,{25+i}%,양호,-,양호"
+                )
+            rows_csv.append("신규,부분탈락,555555,일반,부분 부합,통과,5,0.5,+30%,8.0%,8.0%,20%,양호,-,양호")
+            csv_file.write_text("\n".join(rows_csv) + "\n", encoding="utf-8-sig")
+
+            csv_selected = cs.select_watchlist_from_screener(csv_file, fin_count=5, nonfin_count=5)
+            self.assertEqual(len(csv_selected), 10)
+            self.assertEqual(sum(1 for x in csv_selected if x["sector"].startswith("비금융")), 5)
+            self.assertEqual(sum(1 for x in csv_selected if x["sector"].startswith("금융")), 5)
+            self.assertNotIn("부분탈락", [x["name"] for x in csv_selected])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

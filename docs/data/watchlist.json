@@ -1,5 +1,62 @@
 [
-  { "name": "삼성전자우", "stock_code": "005935", "dart_stock_code": "005930", "sector": "IT/반도체" },
-  { "name": "삼성화재", "stock_code": "000810", "dart_stock_code": "000810", "sector": "금융/보험" },
-  { "name": "메리츠금융지주", "stock_code": "138040", "dart_stock_code": "138040", "sector": "금융/지주" }
+  {
+    "name": "윈스테크넷",
+    "stock_code": "136540",
+    "dart_stock_code": "136540",
+    "sector": "비금융/일반"
+  },
+  {
+    "name": "SNT모티브",
+    "stock_code": "064960",
+    "dart_stock_code": "064960",
+    "sector": "비금융/일반"
+  },
+  {
+    "name": "제일기획",
+    "stock_code": "030000",
+    "dart_stock_code": "030000",
+    "sector": "비금융/일반"
+  },
+  {
+    "name": "하이록코리아",
+    "stock_code": "013030",
+    "dart_stock_code": "013030",
+    "sector": "비금융/일반"
+  },
+  {
+    "name": "빙그레",
+    "stock_code": "005180",
+    "dart_stock_code": "005180",
+    "sector": "비금융/일반"
+  },
+  {
+    "name": "BNK금융지주",
+    "stock_code": "138930",
+    "dart_stock_code": "138930",
+    "sector": "금융/은행"
+  },
+  {
+    "name": "삼성카드",
+    "stock_code": "029780",
+    "dart_stock_code": "029780",
+    "sector": "금융/여신금융"
+  },
+  {
+    "name": "JB금융지주",
+    "stock_code": "175330",
+    "dart_stock_code": "175330",
+    "sector": "금융/은행"
+  },
+  {
+    "name": "신한지주",
+    "stock_code": "055550",
+    "dart_stock_code": "055550",
+    "sector": "금융/은행"
+  },
+  {
+    "name": "하나금융지주",
+    "stock_code": "086790",
+    "dart_stock_code": "086790",
+    "sector": "금융/은행"
+  }
 ]

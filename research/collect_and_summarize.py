@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import gzip
 import hashlib
 import html
@@ -702,6 +703,243 @@ def build_mock_items() -> list[dict[str, Any]]:
     ]
 
 
+FIN_SECTORS = frozenset({"은행", "보험", "증권", "금융지주", "여신금융"})
+
+
+def _parse_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    cleaned = re.sub(r"[,%+\s]", "", str(value).strip())
+    if not cleaned or cleaned in ("-", "N/A", "nan"):
+        return None
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def _pct_rank(vals: list[float], val: float | None, higher_better: bool = True) -> float:
+    valid = [v for v in vals if v is not None]
+    if val is None or not valid:
+        return 0.5
+    better = sum(1 for v in valid if (v < val if higher_better else v > val))
+    eq = sum(1 for v in valid if v == val)
+    return (better + 0.5 * eq) / max(1, len(valid))
+
+
+def _resolve_screener_source(source_path: Path) -> Path:
+    """디렉터리가 주어지면 screener_mobile_latest.html 우선, 없으면 최신 screener_candidates_*.csv를 찾는다."""
+    if source_path.is_file():
+        return source_path
+    if not source_path.is_dir():
+        raise FileNotFoundError(f"스크리닝 결과 경로를 찾을 수 없습니다: {source_path}")
+
+    mobile_latest = source_path / "screener_mobile_latest.html"
+    if mobile_latest.is_file():
+        return mobile_latest
+
+    mobile_files = sorted(source_path.glob("screener_mobile_*.html"), reverse=True)
+    if mobile_files:
+        return mobile_files[0]
+
+    csv_files = sorted(source_path.glob("screener_candidates_*.csv"), reverse=True)
+    if csv_files:
+        return csv_files[0]
+
+    raise FileNotFoundError(
+        f"폴더에서 screener_mobile_*.html 또는 screener_candidates_*.csv를 찾을 수 없습니다: {source_path}"
+    )
+
+
+def _format_sector_label(raw_sector: str, is_fin: bool) -> str:
+    sec = (raw_sector or "").strip()
+    prefix = "금융" if is_fin else "비금융"
+    if not sec or sec == prefix:
+        return prefix
+    if sec.startswith(f"{prefix}/"):
+        return sec
+    return f"{prefix}/{sec}"
+
+
+def _select_from_screener_html(html_path: Path, fin_count: int, nonfin_count: int) -> list[dict[str, str]]:
+    """screener_mobile_latest.html의 DATA.candidates(공식 alphaRank)에서 금융/비금융 상위 종목을 추출한다."""
+    text = html_path.read_text(encoding="utf-8")
+    match = re.search(r"const\s+DATA\s*=\s*(\{.*?\});\s*\n", text, re.S)
+    if not match:
+        raise ValueError(f"HTML에서 스크리너 DATA JSON을 찾지 못했습니다: {html_path}")
+
+    payload = json.loads(match.group(1))
+    candidates = payload.get("candidates") or []
+    ranked = [
+        c
+        for c in candidates
+        if isinstance(c, dict)
+        and isinstance(c.get("alphaRank"), (int, float))
+        and c["alphaRank"] < 999
+        and c.get("ticker")
+        and c.get("name")
+    ]
+    ranked.sort(key=lambda c: c["alphaRank"])
+
+    nonfin_picks: list[dict[str, str]] = []
+    fin_picks: list[dict[str, str]] = []
+    seen_codes: set[str] = set()
+
+    for c in ranked:
+        code = str(c["ticker"]).strip().zfill(6)
+        if code in seen_codes:
+            continue
+        raw_sector = str(c.get("sector") or "").strip()
+        is_fin = bool(c.get("isFin")) or (raw_sector in FIN_SECTORS)
+        entry = {
+            "name": str(c["name"]).strip(),
+            "stock_code": code,
+            "dart_stock_code": code,
+            "sector": _format_sector_label(raw_sector, is_fin),
+        }
+        if is_fin:
+            if len(fin_picks) < fin_count:
+                fin_picks.append(entry)
+                seen_codes.add(code)
+        else:
+            if len(nonfin_picks) < nonfin_count:
+                nonfin_picks.append(entry)
+                seen_codes.add(code)
+        if len(fin_picks) >= fin_count and len(nonfin_picks) >= nonfin_count:
+            break
+
+    return nonfin_picks + fin_picks
+
+
+def _select_from_screener_csv(csv_path: Path, fin_count: int, nonfin_count: int) -> list[dict[str, str]]:
+    """screener_candidates_*.csv에서 colab_screener v2 알파순위 기준으로 금융/비금융 상위 종목을 추출한다."""
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+
+    pool: list[dict[str, Any]] = []
+    for r in rows:
+        if not str(r.get("종합") or "").startswith("원칙 부합"):
+            continue
+        if _parse_float(r.get("밸류할인")) is None:
+            continue
+        name = str(r.get("종목명") or "").strip()
+        code = str(r.get("티커") or "").strip().zfill(6)
+        if not name or not code.isdigit():
+            continue
+
+        raw_sector = str(r.get("업종") or "").strip()
+        is_fin = raw_sector in FIN_SECTORS
+        per = _parse_float(r.get("PER"))
+        pbr = _parse_float(r.get("PBR"))
+        vol = _parse_float(r.get("변동성"))
+        shy = _parse_float(r.get("환원수익률"))
+        if shy is None:
+            shy = _parse_float(r.get("배당률(FY)"))
+
+        dna_pass = str(r.get("생존DNA") or "").strip() == "통과"
+        liq_ok = str(r.get("유동성") or "").strip() == "양호"
+        peakout = "피크아웃" in str(r.get("체크포인트") or "") or "피크아웃" in str(r.get("분기실적") or "")
+
+        pool.append(
+            {
+                "name": name,
+                "ticker": code,
+                "raw_sector": raw_sector,
+                "is_fin": is_fin,
+                "per": per if (per is not None and per > 0) else None,
+                "pbr": pbr if (pbr is not None and pbr > 0) else None,
+                "vol": vol,
+                "shy": shy,
+                "dna_pass": dna_pass,
+                "liq_ok": liq_ok,
+                "peakout": peakout,
+            }
+        )
+
+    vols = [x["vol"] for x in pool if x["vol"] is not None]
+    shys = [x["shy"] for x in pool if x["shy"] is not None]
+    pers_fin = [x["per"] for x in pool if x["is_fin"] and x["per"] is not None]
+    pbrs_fin = [x["pbr"] for x in pool if x["is_fin"] and x["pbr"] is not None]
+    pers_nf = [x["per"] for x in pool if (not x["is_fin"]) and x["per"] is not None]
+    pbrs_nf = [x["pbr"] for x in pool if (not x["is_fin"]) and x["pbr"] is not None]
+    pers_all = pers_fin + pers_nf
+    pbrs_all = pbrs_fin + pbrs_nf
+
+    for x in pool:
+        if x["is_fin"]:
+            r_per = _pct_rank(pers_fin if len(pers_fin) >= 3 else pers_all, x["per"], higher_better=False)
+            r_pbr = _pct_rank(pbrs_fin if len(pbrs_fin) >= 3 else pbrs_all, x["pbr"], higher_better=False)
+        else:
+            r_per = _pct_rank(pers_nf if len(pers_nf) >= 3 else pers_all, x["per"], higher_better=False)
+            r_pbr = _pct_rank(pbrs_nf if len(pbrs_nf) >= 3 else pbrs_all, x["pbr"], higher_better=False)
+        x["alpha_score"] = (
+            0.30 * _pct_rank(vols, x["vol"], higher_better=False)
+            + 0.30 * (0.5 * r_per + 0.5 * r_pbr)
+            + 0.40 * _pct_rank(shys, x["shy"], higher_better=True)
+        )
+
+    pool.sort(key=lambda x: (x["peakout"], not x["dna_pass"], not x["liq_ok"], -x["alpha_score"]))
+
+    nonfin_picks: list[dict[str, str]] = []
+    fin_picks: list[dict[str, str]] = []
+    seen_codes: set[str] = set()
+    for x in pool:
+        code = x["ticker"]
+        if code in seen_codes:
+            continue
+        entry = {
+            "name": x["name"],
+            "stock_code": code,
+            "dart_stock_code": code,
+            "sector": _format_sector_label(x["raw_sector"], x["is_fin"]),
+        }
+        if x["is_fin"]:
+            if len(fin_picks) < fin_count:
+                fin_picks.append(entry)
+                seen_codes.add(code)
+        else:
+            if len(nonfin_picks) < nonfin_count:
+                nonfin_picks.append(entry)
+                seen_codes.add(code)
+        if len(fin_picks) >= fin_count and len(nonfin_picks) >= nonfin_count:
+            break
+
+    return nonfin_picks + fin_picks
+
+
+def select_watchlist_from_screener(
+    source_path: Path,
+    fin_count: int = 5,
+    nonfin_count: int = 5,
+) -> list[dict[str, str]]:
+    """스크리닝 결과(HTML/CSV 또는 reports 디렉터리)에서 금융·비금융 상위 종목을 자동 선정한다.
+
+    주의: 개인 보유/관심 태그 및 계좌 정보는 일절 읽거나 저장하지 않는다.
+    """
+    resolved = _resolve_screener_source(source_path)
+    if resolved.suffix.lower() in (".html", ".htm"):
+        return _select_from_screener_html(resolved, fin_count=fin_count, nonfin_count=nonfin_count)
+    if resolved.suffix.lower() == ".csv":
+        return _select_from_screener_csv(resolved, fin_count=fin_count, nonfin_count=nonfin_count)
+    raise ValueError(f"지원하지 않는 스크리닝 결과 형식입니다 (.html 또는 .csv 필요): {resolved}")
+
+
+def save_watchlist(path: Path, watchlist: list[dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    clean_rows = [
+        {
+            "name": str(w["name"]).strip(),
+            "stock_code": str(w["stock_code"]).strip().zfill(6),
+            "dart_stock_code": str(w.get("dart_stock_code") or w["stock_code"]).strip().zfill(6),
+            "sector": str(w.get("sector") or "기타").strip(),
+        }
+        for w in watchlist
+    ]
+    with path.open("w", encoding="utf-8") as f:
+        json.dump(clean_rows, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="관심종목 공시·IR 수집 및 Gemini 3줄 요약 파이프라인")
     parser.add_argument(
@@ -715,6 +953,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=DEFAULT_RESEARCH_PATH,
         help="출력 JSON 경로 (기본: docs/data/research.json)",
+    )
+    parser.add_argument(
+        "--sync-watchlist",
+        type=Path,
+        default=None,
+        help="스크리닝 결과(screener_mobile_latest.html / screener_candidates_*.csv / reports 폴더)에서 금융·비금융 상위 종목 자동 선정",
+    )
+    parser.add_argument(
+        "--sync-watchlist-only",
+        action="store_true",
+        help="--sync-watchlist로 watchlist.json만 갱신하고 종료",
+    )
+    parser.add_argument(
+        "--fin-count",
+        type=int,
+        default=5,
+        help="--sync-watchlist 시 선정할 금융 상위 종목 수 (기본: 5)",
+    )
+    parser.add_argument(
+        "--nonfin-count",
+        type=int,
+        default=5,
+        help="--sync-watchlist 시 선정할 비금융 상위 종목 수 (기본: 5)",
     )
     parser.add_argument(
         "--mock",
@@ -743,6 +1004,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+
+    if args.sync_watchlist is not None:
+        selected = select_watchlist_from_screener(
+            args.sync_watchlist,
+            fin_count=args.fin_count,
+            nonfin_count=args.nonfin_count,
+        )
+        if not selected:
+            print("[ERROR] 스크리닝 결과에서 선정된 종목이 없습니다.", file=sys.stderr)
+            return 1
+        save_watchlist(args.watchlist, selected)
+        print(
+            f"[OK] 스크리닝 상위 {len(selected)}종목(비금융 {args.nonfin_count} · 금융 {args.fin_count}) -> {args.watchlist}"
+        )
+        if args.sync_watchlist_only:
+            return 0
 
     if args.mock:
         mock_items, _ = merge_and_trim_items([], build_mock_items(), max_items=MAX_ITEMS)
