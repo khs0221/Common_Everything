@@ -1,0 +1,5 @@
+[
+  { "name": "삼성전자우", "stock_code": "005935", "dart_stock_code": "005930", "sector": "IT/반도체" },
+  { "name": "삼성화재", "stock_code": "000810", "dart_stock_code": "000810", "sector": "금융/보험" },
+  { "name": "메리츠금융지주", "stock_code": "138040", "dart_stock_code": "138040", "sector": "금융/지주" }
+]

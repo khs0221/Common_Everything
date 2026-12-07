@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>관심종목 공시·IR 요약</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Crect x='12' y='15' width='40' height='6' rx='3' fill='%2338bdf8'/%3E%3Crect x='12' y='27' width='30' height='5' rx='2.5' fill='%23e2e8f0'/%3E%3Crect x='12' y='37' width='36' height='5' rx='2.5' fill='%2394a3b8'/%3E%3Ccircle cx='48' cy='47' r='5.5' fill='%2310b981'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="header-top">
+        <div class="header-title-wrap">
+          <h1 class="app-title">관심종목 공시·IR</h1>
+          <p id="updatedAt" class="updated-at" aria-live="polite">업데이트 확인 중...</p>
+        </div>
+        <button
+          id="themeToggle"
+          class="icon-btn"
+          type="button"
+          aria-label="다크모드 전환"
+          title="다크모드 전환"
+        >
+          <span id="themeIcon" aria-hidden="true">🌙</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="filter-panel" aria-label="필터 및 검색">
+      <div class="search-row">
+        <div class="search-box">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input
+            id="searchInput"
+            type="search"
+            placeholder="종목명, 공시 제목, 요약 키워드 검색"
+            autocomplete="off"
+            aria-label="공시 키워드 검색"
+          />
+          <button id="clearSearchBtn" class="clear-btn" type="button" hidden aria-label="검색어 지우기">✕</button>
+        </div>
+        <button
+          id="bookmarkOnlyToggle"
+          class="bookmark-filter-btn"
+          type="button"
+          aria-pressed="false"
+        >
+          <span aria-hidden="true">★</span>
+          <span>북마크</span>
+        </button>
+      </div>
+
+      <div class="chip-group">
+        <div id="stockChips" class="chip-row" role="tablist" aria-label="종목 선택"></div>
+      </div>
+
+      <div class="chip-group">
+        <div id="categoryChips" class="chip-row" role="tablist" aria-label="카테고리 선택"></div>
+      </div>
+
+      <div class="status-bar">
+        <span id="resultCount" class="result-count">총 0건</span>
+        <button id="resetFiltersBtn" class="text-btn" type="button" hidden>필터 초기화</button>
+      </div>
+    </section>
+
+    <main id="cardList" class="card-list" aria-live="polite">
+      <div class="state-box">
+        <p class="state-title">공시 데이터를 불러오는 중입니다...</p>
+      </div>
+    </main>
+
+    <footer class="app-footer">
+      <p>DART 공시 및 기업 IR 요약 정보 · 투자 판단의 최종 책임은 본인에게 있습니다.</p>
+    </footer>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

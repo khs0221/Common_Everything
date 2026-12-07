@@ -1,0 +1,25 @@
+{
+  "name": "관심종목 공시·IR 리서치",
+  "short_name": "공시·IR",
+  "description": "관심종목 DART 공시 및 IR 3줄 요약 모바일 대시보드",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%230f172a'/%3E%3Crect x='36' y='44' width='120' height='18' rx='9' fill='%2338bdf8'/%3E%3Crect x='36' y='80' width='92' height='14' rx='7' fill='%23e2e8f0'/%3E%3Crect x='36' y='108' width='108' height='14' rx='7' fill='%2394a3b8'/%3E%3Ccircle cx='144' cy='140' r='16' fill='%2310b981'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='108' fill='%230f172a'/%3E%3Crect x='96' y='118' width='320' height='48' rx='24' fill='%2338bdf8'/%3E%3Crect x='96' y='214' width='246' height='36' rx='18' fill='%23e2e8f0'/%3E%3Crect x='96' y='288' width='288' height='36' rx='18' fill='%2394a3b8'/%3E%3Ccircle cx='384' cy='374' r='44' fill='%2310b981'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
