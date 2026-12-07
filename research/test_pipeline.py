@@ -37,7 +37,6 @@ class TestPipeline(unittest.TestCase):
         self.assertTrue(cs.is_target_disclosure("주식소각 결정"))
         self.assertTrue(cs.is_target_disclosure("연결재무제표기준영업(잠정)실적(공정공시)"))
         self.assertTrue(cs.is_target_disclosure("매출액또는손익구조30%(대규모법인은15%)이상변경"))
-        self.assertTrue(cs.is_target_disclosure("기업설명회(IR) 개최(안내공시)"))
         self.assertTrue(cs.is_target_disclosure("기업가치 제고 계획(안내공시)"))
         self.assertTrue(cs.is_target_disclosure("밸류업 프로그램 이행현황"))
         self.assertTrue(cs.is_target_disclosure("분기보고서 (2026.09)"))
@@ -50,6 +49,11 @@ class TestPipeline(unittest.TestCase):
         self.assertFalse(cs.is_target_disclosure("주식등의대량보유상황보고서(일반)"))
         self.assertFalse(cs.is_target_disclosure("의결권대리행사권유참고서류"))
         self.assertFalse(cs.is_target_disclosure("의결권대리행사(배당 관련)"))
+        self.assertFalse(cs.is_target_disclosure("기업설명회(IR)개최(안내공시)"))
+        self.assertFalse(cs.is_target_disclosure("현금ㆍ현물배당결정(자회사의 주요경영사항)"))
+        self.assertFalse(cs.is_target_disclosure("현금ㆍ현물배당을위한주주명부폐쇄(기준일)결정"))
+        self.assertFalse(cs.is_target_disclosure("주요사항보고서(상각형조건부자본증권발행결정)"))
+        self.assertFalse(cs.is_target_disclosure("자기주식취득결과보고서"))
 
         # 무관한 공시 차단 ('IR' 영단어 오탐 포함)
         self.assertFalse(cs.is_target_disclosure("채무보증결정"))
@@ -399,6 +403,48 @@ class TestPipeline(unittest.TestCase):
             self.assertEqual(sum(1 for x in csv_selected if x["sector"].startswith("비금융")), 5)
             self.assertEqual(sum(1 for x in csv_selected if x["sector"].startswith("금융")), 5)
             self.assertNotIn("부분탈락", [x["name"] for x in csv_selected])
+
+    def test_analyst_report_formatting_and_noise_pruning(self) -> None:
+        detail = {
+            "researchContent": {
+                "itemCode": "055550",
+                "itemName": "신한지주",
+                "researchId": 97175,
+                "title": "3Q26 Review: 연간 목표달성에 따른 결산배당금 상향 기대",
+                "brokerName": "교보증권",
+                "writeDate": "2026-10-28",
+                "opinion": "Buy",
+                "goalPrice": 134000,
+                "priceAtWriteDate": 85800,
+                "attachUrl": "https://stock.pstatic.net/stock-research/company/62/sample.pdf",
+                "content": (
+                    "<p><strong>3Q26 연결당기순이익 1조5,846억원, YoY 11.3%↑</strong></p>"
+                    "<p>견조한 이자이익 증가와 주주환원 확대 기조가 지속되고 있습니다.</p>"
+                ),
+            }
+        }
+        item = cs.format_analyst_report_item("신한지주", "055550", detail)
+        self.assertIsNotNone(item)
+        assert item is not None
+        self.assertEqual(item["rcept_no"], "RPT-97175")
+        self.assertEqual(item["category"], "IR")
+        self.assertEqual(item["sentiment"], "호재")
+        self.assertIn("교보증권", item["report_nm"])
+        self.assertIn("134,000원", item["summary"][0])
+        self.assertIn("+56.2%", item["summary"][0])
+        self.assertEqual(len(item["summary"]), 3)
+
+        kept, removed = cs.prune_noise_items(
+            [
+                {"rcept_no": "20261130000111", "report_nm": "기업설명회(IR)개최(안내공시)"},
+                {"rcept_no": "20261125000222", "report_nm": "현금ㆍ현물배당결정(자회사의 주요경영사항)"},
+                {"rcept_no": "20261029000333", "report_nm": "현금ㆍ현물배당결정"},
+                item,
+            ]
+        )
+        self.assertEqual(removed, 2)
+        self.assertEqual(len(kept), 2)
+        self.assertEqual([k["rcept_no"] for k in kept], ["20261029000333", "RPT-97175"])
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import time
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -72,6 +73,12 @@ EXCLUDE_KEYWORDS = (
     "임원ㆍ주요주주특정증권등소유상황보고서",
     "주식등의대량보유상황보고서",
     "의결권대리행사",
+    "기업설명회(IR)개최",
+    "자회사의주요경영사항",
+    "주주명부폐쇄",
+    "조건부자본증권",
+    "자기주식취득결과보고서",
+    "수시공시의무관련사항",
 )
 
 # Public 저장소 보호: 개인 자산·포지션 필드가 결과에 포함되지 않도록 명시적 차단
@@ -1219,8 +1226,196 @@ def save_watchlist(path: Path, watchlist: list[dict[str, str]]) -> None:
         f.write("\n")
 
 
+NAVER_INTEGRATION_URL = "https://m.stock.naver.com/api/stock/{stock_code}/integration"
+NAVER_RESEARCH_DETAIL_URL = "https://m.stock.naver.com/api/research/company/{research_id}"
+NAVER_RESEARCH_WEB_URL = "https://m.stock.naver.com/domestic/stock/{stock_code}/research/{research_id}"
+REPORT_LOOKBACK_DAYS = 180
+MAX_REPORTS_PER_STOCK = 5
+
+
+def _http_get_json(url: str, timeout: int = 15) -> dict[str, Any] | None:
+    headers = {"User-Agent": "Mozilla/5.0 (CommonEverything-Research/1.0)"}
+    try:
+        if requests is not None:
+            resp = requests.get(url, headers=headers, timeout=timeout)
+            if resp.status_code != 200:
+                return None
+            return resp.json()
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if r.status != 200:
+                return None
+            return json.loads(r.read().decode("utf-8", errors="ignore"))
+    except Exception:
+        return None
+
+
+def _opinion_to_sentiment(opinion: str, title: str = "") -> str:
+    op = (opinion or "").strip().lower()
+    if any(k in op for k in ("buy", "매수", "outperform", "비중확대", "strong")):
+        return "호재"
+    if any(k in op for k in ("sell", "매도", "underperform", "비중축소", "하향")):
+        return "주의"
+    if any(k in (title or "") for k in ("목표가 하향", "투자의견 하향", "실적 부진", "적자")):
+        return "주의"
+    if any(k in (title or "") for k in ("배당 상향", "배당금 상향", "목표가 상향", "주주환원", "서프라이즈")):
+        return "호재"
+    return "중립"
+
+
+def _strip_report_html(raw_html: str) -> list[str]:
+    """증권사 리포트 HTML 본문에서 문단/문장 단위로 깔끔한 핵심 요약을 추출한다."""
+    if not raw_html:
+        return []
+    text = re.sub(r"<(br|p|div|li)[^>]*>", "\n", raw_html, flags=re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    raw_lines = [ln.strip(" -•·※\t") for ln in re.split(r"[\n\r]+|(?<=\.)\s+", text)]
+
+    picked: list[str] = []
+    seen: set[str] = set()
+    for ln in raw_lines:
+        ln = _compact_spaces(ln)
+        if len(ln) < 14:
+            continue
+        if re.fullmatch(r"[\d\s.,:%\-+/()]+", ln):
+            continue
+        short = ln[:120] + ("…" if len(ln) > 120 else "")
+        if short not in seen:
+            seen.add(short)
+            picked.append(short)
+        if len(picked) >= 3:
+            break
+    return picked
+
+
+def format_analyst_report_item(
+    stock_name: str,
+    stock_code: str,
+    detail: dict[str, Any],
+) -> dict[str, Any] | None:
+    """증권사 리포트 상세 JSON(researchContent)을 고정 research.json 스키마 항목으로 변환한다."""
+    rc = detail.get("researchContent") if isinstance(detail.get("researchContent"), dict) else detail
+    if not isinstance(rc, dict):
+        return None
+
+    research_id = str(rc.get("researchId") or rc.get("id") or "").strip()
+    title = _compact_spaces(str(rc.get("title") or rc.get("tit") or ""))
+    broker = _compact_spaces(str(rc.get("brokerName") or rc.get("bnm") or ""))
+    write_dt = format_rcept_dt(str(rc.get("writeDate") or rc.get("wdt") or ""))
+    if not research_id or not title or not write_dt:
+        return None
+
+    opinion = _compact_spaces(str(rc.get("opinion") or ""))
+    goal_price = _parse_float(rc.get("goalPrice"))
+    base_price = _parse_float(rc.get("priceAtWriteDate"))
+
+    summary: list[str] = []
+    meta_parts: list[str] = []
+    if opinion and opinion.lower() not in ("-", "n/a", "nr", "없음", "not rated", "none"):
+        meta_parts.append(f"투자의견 {opinion}")
+    if goal_price and goal_price > 0:
+        gp_txt = f"목표주가 {int(round(goal_price)):,}원"
+        if base_price and base_price > 0:
+            upside = (goal_price / base_price - 1.0) * 100.0
+            gp_txt += f" (작성일 {int(round(base_price)):,}원 대비 {upside:+.1f}%)"
+        meta_parts.append(gp_txt)
+    if meta_parts:
+        prefix = f"[{broker}] " if broker else ""
+        summary.append(prefix + " · ".join(meta_parts))
+
+    body_lines = _strip_report_html(str(rc.get("content") or ""))
+    for bl in body_lines:
+        if len(summary) >= 3:
+            break
+        if bl not in summary:
+            summary.append(bl)
+
+    if not summary:
+        summary = [f"{broker + ' ' if broker else ''}기업분석 리포트입니다. 원문 링크에서 상세 내용을 확인하세요."]
+
+    url = sanitize_url(str(rc.get("attachUrl") or "")) or NAVER_RESEARCH_WEB_URL.format(
+        stock_code=stock_code, research_id=research_id
+    )
+    report_nm = f"[{broker}] {title}" if broker else title
+
+    return {
+        "rcept_no": f"RPT-{research_id}",
+        "stock_name": stock_name,
+        "stock_code": stock_code,
+        "rcept_dt": write_dt,
+        "report_nm": report_nm,
+        "category": "IR",
+        "sentiment": _opinion_to_sentiment(opinion, title),
+        "summary": summary[:3],
+        "url": url,
+    }
+
+
+def collect_analyst_reports(
+    watchlist: list[dict[str, str]],
+    existing_ids: set[str],
+    lookback_days: int = REPORT_LOOKBACK_DAYS,
+    max_per_stock: int = MAX_REPORTS_PER_STOCK,
+    sleep_sec: float = 0.15,
+) -> list[dict[str, Any]]:
+    """관심종목별 공개 증권사 애널리스트 리포트(목표주가·투자의견·핵심요약·원문 링크)를 수집한다."""
+    cutoff = (datetime.now(KST) - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+    new_items: list[dict[str, Any]] = []
+    seen_ids = set(existing_ids)
+
+    for stock in watchlist:
+        stock_name = stock["name"]
+        stock_code = stock["stock_code"]
+        query_code = stock.get("dart_stock_code") or stock_code
+
+        integ = _http_get_json(NAVER_INTEGRATION_URL.format(stock_code=query_code))
+        if not integ or not isinstance(integ.get("researches"), list):
+            continue
+
+        picked_for_stock = 0
+        for row in integ["researches"]:
+            if picked_for_stock >= max_per_stock:
+                break
+            rid = str(row.get("id") or "").strip()
+            wdt = format_rcept_dt(str(row.get("wdt") or ""))
+            if not rid or (wdt and wdt < cutoff):
+                continue
+
+            rcept_no = f"RPT-{rid}"
+            if rcept_no in seen_ids:
+                picked_for_stock += 1
+                continue
+
+            detail = _http_get_json(NAVER_RESEARCH_DETAIL_URL.format(research_id=rid))
+            item = format_analyst_report_item(stock_name, stock_code, detail or row)
+            if item:
+                seen_ids.add(rcept_no)
+                new_items.append(item)
+                picked_for_stock += 1
+            if sleep_sec > 0:
+                time.sleep(sleep_sec)
+
+    return new_items
+
+
+def prune_noise_items(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """기존 DART 공시 항목 중 노이즈 필터에 걸리는 항목을 제거한다. (RPT-/IR- 리포트는 유지)"""
+    kept: list[dict[str, Any]] = []
+    removed = 0
+    for it in items:
+        rcept_no = str(it.get("rcept_no") or "")
+        report_nm = str(it.get("report_nm") or "")
+        is_dart = bool(re.fullmatch(r"\d{14}", rcept_no))
+        if is_dart and not is_target_disclosure(report_nm):
+            removed += 1
+            continue
+        kept.append(it)
+    return kept, removed
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="관심종목 공시·IR 수집 및 Gemini 3줄 요약 파이프라인")
+    parser = argparse.ArgumentParser(description="관심종목 공시·IR 수집 및 요약 파이프라인")
     parser.add_argument(
         "--watchlist",
         type=Path,
@@ -1273,10 +1468,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="--bundle 사용 시 watchlist.json 외 번들 내 전체 종목도 포함",
     )
     parser.add_argument(
+        "--reports-only",
+        action="store_true",
+        help="DART_API_KEY 없이 증권사 애널리스트 리포트 수집 및 기존 노이즈 공시 정제만 수행",
+    )
+    parser.add_argument(
+        "--no-reports",
+        action="store_true",
+        help="증권사 애널리스트 리포트 수집을 생략하고 DART 공시만 처리",
+    )
+    parser.add_argument(
         "--sleep",
         type=float,
         default=float(os.environ.get("GEMINI_SLEEP_SEC", "1.0")),
-        help="Gemini API 호출 간 대기 시간(초, 기본: 1.0)",
+        help="API 호출 간 대기 시간(초, 기본: 1.0)",
     )
     return parser.parse_args(argv)
 
@@ -1308,41 +1513,63 @@ def main(argv: list[str] | None = None) -> int:
 
     watchlist = load_watchlist(args.watchlist)
     existing = load_existing_research(args.output)
-    existing_items = existing.get("items") or []
+    raw_existing_items = existing.get("items") or []
+    existing_items, pruned_count = prune_noise_items(raw_existing_items)
     existing_ids = {str(it.get("rcept_no") or "") for it in existing_items if it.get("rcept_no")}
+
+    new_items: list[dict[str, Any]] = []
 
     if args.bundle is not None:
         if not args.bundle.exists():
             print(f"[ERROR] 번들 파일을 찾을 수 없습니다: {args.bundle}", file=sys.stderr)
             return 1
-        new_items = collect_from_bundle(
-            bundle_path=args.bundle,
-            watchlist=watchlist,
-            existing_ids=existing_ids,
-            all_bundle_stocks=args.all_bundle_stocks,
-            sleep_sec=args.sleep,
+        new_items.extend(
+            collect_from_bundle(
+                bundle_path=args.bundle,
+                watchlist=watchlist,
+                existing_ids=existing_ids,
+                all_bundle_stocks=args.all_bundle_stocks,
+                sleep_sec=args.sleep,
+            )
         )
-    else:
+    elif not args.reports_only:
         dart_api_key = os.environ.get("DART_API_KEY", "").strip()
         if not dart_api_key:
-            print("[ERROR] DART_API_KEY 환경변수가 설정되어 있지 않습니다. (--mock 또는 --bundle 사용 가능)", file=sys.stderr)
+            print(
+                "[ERROR] DART_API_KEY 환경변수가 설정되어 있지 않습니다. (--mock, --bundle, 또는 --reports-only 사용 가능)",
+                file=sys.stderr,
+            )
             return 1
-        new_items = collect_from_dart(
-            api_key=dart_api_key,
-            watchlist=watchlist,
-            existing_ids=existing_ids,
-            lookback_days=LOOKBACK_DAYS,
-            sleep_sec=args.sleep,
+        new_items.extend(
+            collect_from_dart(
+                api_key=dart_api_key,
+                watchlist=watchlist,
+                existing_ids=existing_ids,
+                lookback_days=LOOKBACK_DAYS,
+                sleep_sec=args.sleep,
+            )
         )
+
+    if not args.no_reports:
+        current_ids = existing_ids | {str(it.get("rcept_no") or "") for it in new_items if it.get("rcept_no")}
+        report_items = collect_analyst_reports(
+            watchlist=watchlist,
+            existing_ids=current_ids,
+            lookback_days=REPORT_LOOKBACK_DAYS,
+            max_per_stock=MAX_REPORTS_PER_STOCK,
+        )
+        new_items.extend(report_items)
 
     merged_items, added_count = merge_and_trim_items(existing_items, new_items, max_items=MAX_ITEMS)
 
-    # 신규 항목이 있거나 출력 파일이 아직 없을 때만 저장해 빈 커밋을 방지한다.
-    if added_count > 0 or not args.output.exists():
+    # 신규 항목이 있거나 노이즈 정제가 발생했거나 출력 파일이 아직 없을 때만 저장해 빈 커밋을 방지한다.
+    if added_count > 0 or pruned_count > 0 or not args.output.exists():
         save_research(args.output, merged_items)
-        print(f"[OK] 신규 {added_count}건 추가 (총 {len(merged_items)}건) -> {args.output}")
+        print(
+            f"[OK] 신규 {added_count}건 추가 · 노이즈 {pruned_count}건 제거 (총 {len(merged_items)}건) -> {args.output}"
+        )
     else:
-        print(f"[OK] 신규 공시 없음 (기존 {len(existing_items)}건 유지)")
+        print(f"[OK] 변경 없음 (기존 {len(existing_items)}건 유지)")
 
     return 0
 

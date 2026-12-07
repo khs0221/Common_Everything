@@ -153,7 +153,7 @@
       btn.className = `chip${state.selectedCategory === cat ? " is-active" : ""}`;
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", String(state.selectedCategory === cat));
-      btn.textContent = cat;
+      btn.textContent = cat === "IR" ? "IR·리포트" : cat;
       btn.addEventListener("click", () => {
         state.selectedCategory = cat;
         renderCategoryChips();
@@ -307,7 +307,15 @@
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       const isDart = item.url.includes("dart.fss.or.kr");
-      link.textContent = isDart ? "DART 원문 보기 ↗" : "IR 원문 보기 ↗";
+      const isReport =
+        String(item.rcept_no || "").startsWith("RPT-") ||
+        item.url.includes("stock.pstatic.net") ||
+        item.url.includes("m.stock.naver.com");
+      link.textContent = isDart
+        ? "DART 원문 보기 ↗"
+        : isReport
+          ? "증권사 리포트 보기 ↗"
+          : "IR 원문 보기 ↗";
       footer.appendChild(link);
     } else {
       const noLink = document.createElement("span");
