@@ -79,6 +79,9 @@ flowchart LR
 | **15** | `notebooks/colab_broker_bias_scorer.ipynb` | 증권사 과거 목표주가 vs 실제 3·6·12개월 주가 대조 · 적중률 랭킹 · 낙관 편향 보정 목표가 | 불필요 | 분기 1회 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_broker_bias_scorer.ipynb) |
 | **16** | `notebooks/colab_tone_drift_gpu_scanner.ipynb` | 배당주 100~200개사 사업보고서 GPU(`BAAI/bge-m3`) 말투 변화 전수 스캔 & 블로그 익명 통계 JSON | 무료 `DART` *(T4 GPU 권장)* | 반기·연 1회 (4월) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_tone_drift_gpu_scanner.ipynb) |
 | **17** | `notebooks/colab_10y_promise_vs_outcome.ipynb` | 10년(FY2015~FY2024) 사업보고서 약속(수치 약속 vs 상용구 · 복붙 깨짐) → 이듬해 실제 KRX 배당·소각 백테스트 | 무료 `DART` *(선택 T4 GPU)* | 연 1회 · 가설 검증 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_10y_promise_vs_outcome.ipynb) |
+| **18** | `notebooks/colab_first_cut_early_warning.ipynb` | 21년 KRX 전 종목(4,993건) 5년 무삭감 배당주의 사상 첫 배당 삭감 D-12개월 전조 지도 & 2026 경고등 진단 | 불필요 (캐시) | 반기·연 1회 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_first_cut_early_warning.ipynb) |
+| **19** | `notebooks/colab_crash_game_generator.ipynb` | 실제 2008·2011·2020·2022 월별 데이터 기반 블라인드 폭락장 생존 심리 게임(KO/EN·다크모드) 생성기 | 불필요 (캐시) | 수시 체험 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_crash_game_generator.ipynb) |
+| **20** | `notebooks/colab_asset_location_tax_optimizer.ipynb` | 2026 세법 반영 계좌 배치(일반/ISA/연금·IRP) & 10~15년 금융소득 2,000만 절벽·건보료 최적화 엔진 | 불필요 | 연 1회 · 연말정산 전 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_asset_location_tax_optimizer.ipynb) |
 
 ---
 
@@ -109,15 +112,15 @@ dividend-backtest/
 │   ├── HANDOFF.md                             # 공개 저장소 종합 정리 & 변경 이력
 │   └── analysis_report.md                     # 초기 1~3단계 전략 검증 · 데이터 진단 리포트
 ├── tools/
-│   └── check_notebooks.py                     # 22개 노트북 pyflakes 문법/미정의변수 + PII 정규식 CI 게이트
+│   └── check_notebooks.py                     # 25개 노트북 pyflakes 문법/미정의변수 + PII 정규식 CI 게이트
 ├── data/
 │   ├── kr_fundamentals_pit.jsonl.gz           # 공개 DART 시점고정 재무·배당 (참고용)
 │   ├── kr_treasury_10y_annual.csv             # 한국 국고채 10년물 연평균 금리 (ECOS)
 │   └── kospi_snapshots.json                   # KOSPI 스냅샷 (오프라인 폴백 참고용)
-└── notebooks/                                 # 총 22개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~17 심층확장 · 5종 아카이브)
+└── notebooks/                                 # 총 25개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~20 심층확장 · 5종 아카이브)
 ```
 
-- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 22개 노트북의 구문 오류·미정의 변수(`pyflakes`)·개인정보/API 키/Drive ID 유출을 자동 차단합니다.
+- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 25개 노트북의 구문 오류·미정의 변수(`pyflakes`)·개인정보/API 키/Drive ID 유출을 자동 차단합니다.
 
 ---
 
