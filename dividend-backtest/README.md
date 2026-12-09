@@ -69,7 +69,19 @@ flowchart LR
 
 ---
 
-## ③ 구버전 연구 아카이브 (5종 · `06~11번`이 상위 호환)
+## ③ 심층 분석 · 데이터 공장 · GPU 스캔 5종 (`12~16번`)
+
+| # | 노트북 | 핵심 기능 | API 키 | 권장 주기 | Colab 바로 열기 |
+|---|---|---|---|---|---|
+| **12** | `notebooks/colab_blog_lab_factory.ipynb` | 21.6년 KRX 요약 CSV → 블로그 `/ko/lab/`·`/en/lab/`용 익명 `lab_data.json` 생성 공장 | 불필요 (캐시) | 연 1회 (4~5월) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_blog_lab_factory.ipynb) |
+| **13** | `notebooks/colab_ir_report_deep_analyzer.ipynb` | 네이버 증권 리포트·NDR 후기 PDF 전문 추출 + 최신 뉴스 + DART 공시·2개년 배당 말투 비교 | 불필요 *(선택 `DART`)* | 월 1회 · 실적 후 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_ir_report_deep_analyzer.ipynb) |
+| **14** | `notebooks/colab_domino_network_map.ipynb` | DART 출자·지배구조 + 7대 매크로 충격 도미노 네트워크 지도 & 신규 편입 가짜 분산 감지기 | 불필요 *(선택 `DART`)* | 분기 1회 · 편입 전 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_domino_network_map.ipynb) |
+| **15** | `notebooks/colab_broker_bias_scorer.ipynb` | 증권사 과거 목표주가 vs 실제 3·6·12개월 주가 대조 · 적중률 랭킹 · 낙관 편향 보정 목표가 | 불필요 | 분기 1회 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_broker_bias_scorer.ipynb) |
+| **16** | `notebooks/colab_tone_drift_gpu_scanner.ipynb` | 배당주 100~200개사 사업보고서 GPU(`BAAI/bge-m3`) 말투 변화 전수 스캔 & 블로그 익명 통계 JSON | 무료 `DART` *(T4 GPU 권장)* | 반기·연 1회 (4월) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_tone_drift_gpu_scanner.ipynb) |
+
+---
+
+## ④ 구버전 연구 아카이브 (5종 · `06~11번`이 상위 호환)
 
 <details>
 <summary>아카이브 노트북 5종 펼치기 (초기 7.7년 / 9.7년 PIT 연구실)</summary>
@@ -90,21 +102,21 @@ flowchart LR
 
 ```text
 dividend-backtest/
-├── README.md                                  # 시스템 개요 · 3단 카탈로그 · 아키텍처
+├── README.md                                  # 시스템 개요 · 카탈로그 · 아키텍처
 ├── docs/
 │   ├── RULES_AND_SURVIVAL_DNA.md              # 1~9번 규칙 · 생존 DNA · v2 알파 · If-Then 플레이북 요약
 │   ├── HANDOFF.md                             # 공개 저장소 종합 정리 & 변경 이력
 │   └── analysis_report.md                     # 초기 1~3단계 전략 검증 · 데이터 진단 리포트
 ├── tools/
-│   └── check_notebooks.py                     # 16개 노트북 pyflakes 문법/미정의변수 + PII 정규식 CI 게이트
+│   └── check_notebooks.py                     # 21개 노트북 pyflakes 문법/미정의변수 + PII 정규식 CI 게이트
 ├── data/
 │   ├── kr_fundamentals_pit.jsonl.gz           # 공개 DART 시점고정 재무·배당 (참고용)
 │   ├── kr_treasury_10y_annual.csv             # 한국 국고채 10년물 연평균 금리 (ECOS)
 │   └── kospi_snapshots.json                   # KOSPI 스냅샷 (오프라인 폴백 참고용)
-└── notebooks/                                 # 총 16개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 5종 아카이브)
+└── notebooks/                                 # 총 21개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~16 심층확장 · 5종 아카이브)
 ```
 
-- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 16개 노트북의 구문 오류·미정의 변수(`pyflakes`)·개인정보/API 키/Drive ID 유출을 자동 차단합니다.
+- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 21개 노트북의 구문 오류·미정의 변수(`pyflakes`)·개인정보/API 키/Drive ID 유출을 자동 차단합니다.
 
 ---
 
