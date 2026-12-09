@@ -82,6 +82,7 @@ flowchart LR
 | **18** | `notebooks/colab_first_cut_early_warning.ipynb` | 21년 KRX 전 종목(4,993건) 5년 무삭감 배당주의 사상 첫 배당 삭감 D-12개월 전조 지도 & 2026 경고등 진단 | 불필요 (캐시) | 반기·연 1회 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_first_cut_early_warning.ipynb) |
 | **19** | `notebooks/colab_crash_game_generator.ipynb` | `1in8b.life` 스타일 랜덤 10년(2005~2016 실제 월별 데이터) 배당성장 생존 시뮬레이터 (배속·같은 해 3인 대조·다크모드·KO/EN) | 불필요 (캐시) | 수시 체험 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_crash_game_generator.ipynb) |
 | **20** | `notebooks/colab_asset_location_tax_optimizer.ipynb` | 초기 거치금+월 적립금+기간(`1/5/10/15/20년`)+A/C/B 비중 선택 → 5:3:2 기준 대조군 포함 Best 1·2·3 자동 처방 & 2026.7.1 연금 외국납부 0.55배 공제·매년 리밸런싱 로드맵 | 불필요 | 연 1회 · 연말정산 전 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_asset_location_tax_optimizer.ipynb) |
+| **21** | `notebooks/colab_even_if_not_screener.ipynb` | 「만약 ~하지 않아도(Even-If-Not)」 2차 필터 — 무성장 본업 가치(EPV) 바닥 vs 네이버 뉴스·리포트 PDF 기대감(If) 비중 2×2 매트릭스 · 공짜 옵션형 판별 · 이익 할인 스트레스 HTML 리포트 | 불필요 | 분기 1회 · 신규 편입 전 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/copilot/ai-coding-curriculum/dividend-backtest/notebooks/colab_even_if_not_screener.ipynb) |
 
 ---
 
@@ -112,15 +113,15 @@ dividend-backtest/
 │   ├── HANDOFF.md                             # 공개 저장소 종합 정리 & 변경 이력
 │   └── analysis_report.md                     # 초기 1~3단계 전략 검증 · 데이터 진단 리포트
 ├── tools/
-│   └── check_notebooks.py                     # 25개 노트북 pyflakes 문법/미정의변수 + PII 정규식 CI 게이트
+│   └── check_notebooks.py                     # 26개 노트북 pyflakes 문법/미정의변수 + PII 정규식 CI 게이트
 ├── data/
 │   ├── kr_fundamentals_pit.jsonl.gz           # 공개 DART 시점고정 재무·배당 (참고용)
 │   ├── kr_treasury_10y_annual.csv             # 한국 국고채 10년물 연평균 금리 (ECOS)
 │   └── kospi_snapshots.json                   # KOSPI 스냅샷 (오프라인 폴백 참고용)
-└── notebooks/                                 # 총 25개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~20 심층확장 · 5종 아카이브)
+└── notebooks/                                 # 총 26개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~21 심층확장 · 5종 아카이브)
 ```
 
-- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 25개 노트북의 구문 오류·미정의 변수(`pyflakes`)·개인정보/API 키/Drive ID 유출을 자동 차단합니다.
+- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 26개 노트북의 구문 오류·미정의 변수(`pyflakes`)·개인정보/API 키/Drive ID 유출을 자동 차단합니다.
 
 ---
 
