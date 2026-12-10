@@ -1,20 +1,166 @@
 const TEAMS_APP_URL = "https://teams.cloud.microsoft/";
 const NATIVE_HOST_NAME = "com.teamsautojoin.power";
 const AUTO_JOIN_TTL_MS = 5 * 60 * 1000; // 5 minutes window for auto-join flow
+const NATIVE_REQUEST_TIMEOUT_MS = 5000;
+const NATIVE_RECONNECT_BASE_MS = 1000;
+const NATIVE_RECONNECT_MAX_MS = 30000;
+const NATIVE_QUEUE_MAX = 50;
+const ACTIVE_SPEAKER_FRAME_TTL_MS = 15000;
+
 let speakerNativeErrorLogged = false;
+let nativePort = null;
+let nativeReconnectTimer = null;
+let nativeReconnectAttempts = 0;
+let nativeHasConnectedOnce = false;
+let nativeNextReqId = 1;
+const pendingNativeRequests = new Map();
+const nativeMessageQueue = [];
+let activeSpeakerSource = null; // { tabId, frameId, updatedAt }
+
+function clearPendingNativeRequests(errorMessage) {
+  for (const [reqId, entry] of pendingNativeRequests.entries()) {
+    clearTimeout(entry.timer);
+    pendingNativeRequests.delete(reqId);
+    entry.resolve({ ok: false, error: errorMessage });
+  }
+}
+
+function flushNativeQueue() {
+  if (!nativePort) return;
+  while (nativeMessageQueue.length > 0 && nativePort) {
+    const item = nativeMessageQueue.shift();
+    try {
+      nativePort.postMessage(item.message);
+    } catch (err) {
+      const pending = pendingNativeRequests.get(item.reqId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingNativeRequests.delete(item.reqId);
+        pending.resolve({ ok: false, error: err?.message || String(err) });
+      }
+    }
+  }
+}
+
+function scheduleNativeReconnect() {
+  if (nativeReconnectTimer) return;
+  const delay = Math.min(
+    NATIVE_RECONNECT_MAX_MS,
+    NATIVE_RECONNECT_BASE_MS * Math.pow(2, nativeReconnectAttempts)
+  );
+  nativeReconnectAttempts += 1;
+  nativeReconnectTimer = setTimeout(() => {
+    nativeReconnectTimer = null;
+    ensureNativePort();
+  }, delay);
+}
+
+function ensureNativePort() {
+  if (nativePort) return nativePort;
+  try {
+    const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+    nativePort = port;
+
+    port.onMessage.addListener((response) => {
+      nativeHasConnectedOnce = true;
+      nativeReconnectAttempts = 0;
+      speakerNativeErrorLogged = false;
+
+      if (response && typeof response.reqId === "number") {
+        const pending = pendingNativeRequests.get(response.reqId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          pendingNativeRequests.delete(response.reqId);
+          pending.resolve(response);
+        }
+        return;
+      }
+
+      // Fallback FIFO resolution if host response lacks reqId
+      const firstKey = pendingNativeRequests.keys().next().value;
+      if (firstKey !== undefined) {
+        const pending = pendingNativeRequests.get(firstKey);
+        clearTimeout(pending.timer);
+        pendingNativeRequests.delete(firstKey);
+        pending.resolve(response || { ok: false, error: "empty_response" });
+      }
+    });
+
+    port.onDisconnect.addListener(() => {
+      const disconnectErr =
+        chrome.runtime.lastError?.message || "native_host_disconnected";
+      if (nativePort === port) {
+        nativePort = null;
+      }
+      clearPendingNativeRequests(disconnectErr);
+
+      if (!speakerNativeErrorLogged) {
+        speakerNativeErrorLogged = true;
+        console.warn("[TeamsAutoJoin] Native host disconnected:", disconnectErr);
+      }
+
+      if (nativeHasConnectedOnce || nativeMessageQueue.length > 0) {
+        scheduleNativeReconnect();
+      }
+    });
+
+    flushNativeQueue();
+    return nativePort;
+  } catch (err) {
+    nativePort = null;
+    if (!speakerNativeErrorLogged) {
+      speakerNativeErrorLogged = true;
+      console.warn(
+        "[TeamsAutoJoin] Failed to connect native host:",
+        err?.message || String(err)
+      );
+    }
+    return null;
+  }
+}
 
 function sendNativePowerCommand(payload) {
   return new Promise((resolve) => {
-    try {
-      chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, payload, (response) => {
-        if (chrome.runtime.lastError) {
-          resolve({ ok: false, error: chrome.runtime.lastError.message });
-          return;
+    const reqId = nativeNextReqId++;
+    const message = { ...payload, reqId };
+
+    const timer = setTimeout(() => {
+      pendingNativeRequests.delete(reqId);
+      resolve({ ok: false, error: "native_request_timeout" });
+    }, NATIVE_REQUEST_TIMEOUT_MS);
+
+    pendingNativeRequests.set(reqId, { resolve, timer });
+
+    const port = ensureNativePort();
+    if (!port) {
+      if (payload.action === "log_speaker") {
+        if (nativeMessageQueue.length >= NATIVE_QUEUE_MAX) {
+          const dropped = nativeMessageQueue.shift();
+          const droppedPending = pendingNativeRequests.get(dropped.reqId);
+          if (droppedPending) {
+            clearTimeout(droppedPending.timer);
+            pendingNativeRequests.delete(dropped.reqId);
+            droppedPending.resolve({ ok: false, error: "native_queue_overflow" });
+          }
         }
-        resolve(response || { ok: false, error: "empty_response" });
-      });
+        nativeMessageQueue.push({ reqId, message });
+        scheduleNativeReconnect();
+        return;
+      }
+      clearTimeout(timer);
+      pendingNativeRequests.delete(reqId);
+      resolve({ ok: false, error: "native_host_unavailable" });
+      return;
+    }
+
+    try {
+      port.postMessage(message);
     } catch (err) {
-      resolve({ ok: false, error: err.message || String(err) });
+      clearTimeout(timer);
+      pendingNativeRequests.delete(reqId);
+      nativePort = null;
+      scheduleNativeReconnect();
+      resolve({ ok: false, error: err?.message || String(err) });
     }
   });
 }
@@ -349,6 +495,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 });
 
 chrome.tabs.onRemoved.addListener(async (closedTabId) => {
+  if (activeSpeakerSource && activeSpeakerSource.tabId === closedTabId) {
+    activeSpeakerSource = null;
+  }
   const { meetings } = await getStore();
   let changed = false;
   for (const m of meetings) {
@@ -490,11 +639,35 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === "SPEAKER_EVENT") {
+      const speakers = Array.isArray(msg.speakers) ? msg.speakers : [];
+      const tabId = sender?.tab?.id ?? null;
+      const frameId = typeof sender?.frameId === "number" ? sender.frameId : null;
+      const now = Date.now();
+
+      if (tabId !== null && frameId !== null) {
+        const isSameFrame =
+          activeSpeakerSource &&
+          activeSpeakerSource.tabId === tabId &&
+          activeSpeakerSource.frameId === frameId;
+        const isActiveSourceFresh =
+          activeSpeakerSource &&
+          now - activeSpeakerSource.updatedAt < ACTIVE_SPEAKER_FRAME_TTL_MS;
+
+        if (speakers.length > 0) {
+          activeSpeakerSource = { tabId, frameId, updatedAt: now };
+        } else if (isSameFrame) {
+          activeSpeakerSource.updatedAt = now;
+        } else if (isActiveSourceFresh) {
+          sendResponse({ ok: true, ignored: true });
+          return;
+        }
+      }
+
       try {
         const res = await sendNativePowerCommand({
           action: "log_speaker",
-          ts_ms: typeof msg.ts_ms === "number" ? msg.ts_ms : Date.now(),
-          speakers: Array.isArray(msg.speakers) ? msg.speakers : [],
+          ts_ms: typeof msg.ts_ms === "number" ? msg.ts_ms : now,
+          speakers,
           meeting_title: typeof msg.meeting_title === "string" ? msg.meeting_title : ""
         });
         if (!res.ok) {

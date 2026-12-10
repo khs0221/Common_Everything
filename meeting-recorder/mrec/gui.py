@@ -454,7 +454,7 @@ class App:
             else:
                 self.status.set("모델 파일이 없습니다. 압축을 다시 풀어 주십시오(models 폴더 필요).")
                 log.error("모델 없음: %s", missing)
-        elif not paths.path_is_safe_for_native(paths.models_dir()):
+        if not paths.path_is_safe_for_native(paths.models_dir()):
             messagebox.showwarning(
                 "폴더 위치", "프로그램 폴더 경로에 한글이 있어 모델을 못 읽을 수 있습니다.\n"
                 "압축을 C:\\MeetingRecorder 처럼 영어로만 된 폴더에 풀어 주십시오.")
@@ -1000,7 +1000,7 @@ class App:
         self.cancel_flag.clear()
         self.last_folder = job.folder
         self.cancel_btn.configure(state="normal")
-        for w in (self.reproc_btn, self.file_btn, self.start_btn):
+        for w in (self.reproc_btn, self.file_btn, self.start_btn, self.speaker_btn):
             w.configure(state="disabled")
         self.prog["value"] = 0
         self.prog_var.set("시작하는 중…")
@@ -1069,7 +1069,7 @@ class App:
         self.processing = False
         self._update_keep_awake()
         self.cancel_btn.configure(state="disabled")
-        for w in (self.reproc_btn, self.file_btn, self.start_btn, self.open_btn):
+        for w in (self.reproc_btn, self.file_btn, self.start_btn, self.open_btn, self.speaker_btn):
             w.configure(state="normal")
         if err:
             self.prog_var.set(err)
@@ -1107,7 +1107,7 @@ class App:
         except OSError as e:
             messagebox.showerror("음성 파일 처리", f"결과 폴더를 만들 수 없습니다.\n{e}")
             return
-        job = pipeline.Job(folder, None, Path(f), self._lang())
+        job = pipeline.Job(folder, None, Path(f), self._lang(), enable_teams_log=False)
         self._start_job(job)
 
     # ------------------------------------------------------------ 결과
@@ -1124,30 +1124,90 @@ class App:
 
     def open_speaker_dialog(self):
         """화자 이름 지정(음성 지문 반영) 및 저장된 음성 지문 프로필 관리 창을 엽니다."""
-        from . import merge, output, voiceprint
+        import tempfile
+
+        from . import audio_io, merge, output, voiceprint
 
         win = tk.Toplevel(self.root)
         win.title("화자 이름 지정 / 음성 지문 관리")
         win.transient(self.root)
-        win.minsize(460, 320)
+        win.minsize(640, 440)
 
         cur_folder = [self.last_folder if (self.last_folder and (self.last_folder / output.RESULT_JSON).is_file()) else None]
+        preview_dir = [None]
+        enrolling = [False]
+
+        def _stop_preview_sound():
+            if os.name != "nt":
+                return
+            try:
+                import winsound
+
+                winsound.PlaySound(None, 0)
+            except Exception:
+                pass
+
+        def _on_dialog_close():
+            _stop_preview_sound()
+            if preview_dir[0] is not None:
+                shutil.rmtree(preview_dir[0], ignore_errors=True)
+                preview_dir[0] = None
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", _on_dialog_close)
 
         top_f = ttk.LabelFrame(win, text="회의 폴더 화자 이름 지정")
-        top_f.pack(fill="x", padx=8, pady=6)
+        top_f.pack(fill="both", expand=True, padx=8, pady=6)
 
         hdr = ttk.Frame(top_f)
         hdr.pack(fill="x", padx=6, pady=4)
         folder_var = tk.StringVar(value=str(cur_folder[0]) if cur_folder[0] else "(처리된 회의 폴더를 고르십시오)")
-        ttk.Label(hdr, textvariable=folder_var, wraplength=320).pack(side="left", fill="x", expand=True)
+        ttk.Label(hdr, textvariable=folder_var, wraplength=440).pack(side="left", fill="x", expand=True)
 
-        rows_frame = ttk.Frame(top_f)
-        rows_frame.pack(fill="x", padx=6, pady=4)
+        list_wrap = ttk.Frame(top_f)
+        list_wrap.pack(fill="both", expand=True, padx=6, pady=4)
+        spk_canvas = tk.Canvas(list_wrap, highlightthickness=0, height=220)
+        spk_sb = ttk.Scrollbar(list_wrap, orient="vertical", command=spk_canvas.yview)
+        rows_frame = ttk.Frame(spk_canvas)
+        rows_win_id = spk_canvas.create_window((0, 0), window=rows_frame, anchor="nw")
+        spk_canvas.configure(yscrollcommand=spk_sb.set)
+        spk_canvas.pack(side="left", fill="both", expand=True)
+        spk_sb.pack(side="right", fill="y")
+
+        def _on_rows_configure(_event=None):
+            spk_canvas.configure(scrollregion=spk_canvas.bbox("all"))
+
+        def _on_canvas_configure(event):
+            spk_canvas.itemconfigure(rows_win_id, width=event.width)
+
+        def _on_mousewheel(event):
+            if getattr(event, "num", None) == 4:
+                spk_canvas.yview_scroll(-1, "units")
+            elif getattr(event, "num", None) == 5:
+                spk_canvas.yview_scroll(1, "units")
+            elif getattr(event, "delta", 0):
+                step = int(-event.delta / 120) or (-1 if event.delta > 0 else 1)
+                spk_canvas.yview_scroll(step, "units")
+
+        rows_frame.bind("<Configure>", _on_rows_configure)
+        spk_canvas.bind("<Configure>", _on_canvas_configure)
+        spk_canvas.bind("<Enter>", lambda _e: (
+            spk_canvas.bind_all("<MouseWheel>", _on_mousewheel),
+            spk_canvas.bind_all("<Button-4>", _on_mousewheel),
+            spk_canvas.bind_all("<Button-5>", _on_mousewheel),
+        ))
+        spk_canvas.bind("<Leave>", lambda _e: (
+            spk_canvas.unbind_all("<MouseWheel>"),
+            spk_canvas.unbind_all("<Button-4>"),
+            spk_canvas.unbind_all("<Button-5>"),
+        ))
+
         entries: dict[str, tk.StringVar] = {}
+        orig_names: dict[str, str] = {}
 
         vp_f = ttk.LabelFrame(win, text="저장된 음성 지문 프로필")
-        vp_f.pack(fill="both", expand=True, padx=8, pady=6)
-        vp_list = tk.Listbox(vp_f, height=6, exportselection=False)
+        vp_f.pack(fill="both", expand=False, padx=8, pady=6)
+        vp_list = tk.Listbox(vp_f, height=5, exportselection=False)
         vp_list.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=6)
         vp_sb = ttk.Scrollbar(vp_f, orient="vertical", command=vp_list.yview)
         vp_sb.pack(side="left", fill="y", pady=6)
@@ -1180,10 +1240,66 @@ class App:
 
         ttk.Button(vp_f, text="선택 삭제", command=delete_selected_profile).pack(side="left", padx=6, pady=6, anchor="n")
 
+        def _find_loop_audio(folder: Path) -> Path | None:
+            loop_wav = folder / LOOP_FILE
+            if loop_wav.is_file():
+                return loop_wav
+            return next(
+                (
+                    p for p in sorted(folder.iterdir())
+                    if p.is_file() and p.suffix.lower() in (".wav", ".flac", ".ogg", ".mp3") and p.name != MIC_FILE
+                ),
+                None,
+            )
+
+        def _pick_sample_utterance(utts: list, spk_key: str):
+            spk_utts = [u for u in utts if u.speaker == spk_key]
+            if not spk_utts:
+                return None, ""
+            other_loop = [u for u in utts if u.speaker != spk_key and u.speaker != merge.ME]
+            clean = [
+                u for u in spk_utts
+                if not any(min(u.end, o.end) > max(u.start, o.start) for o in other_loop)
+            ]
+            pool = clean or spk_utts
+            best_seg = max(pool, key=lambda u: (float(u.end) - float(u.start), len((u.text or "").strip())))
+            text_src = max(spk_utts, key=lambda u: len((u.text or "").strip()))
+            preview = " ".join((text_src.text or "").split())
+            if len(preview) > 42:
+                preview = preview[:41] + "…"
+            return best_seg, (preview or "(발언 텍스트 없음)")
+
+        def _play_speaker_sample(folder: Path, spk_key: str, seg):
+            src_wav = _find_loop_audio(folder)
+            if src_wav is None or seg is None:
+                messagebox.showinfo("3초 듣기", "재생할 수 있는 상대방 음성 파일이 없습니다.", parent=win)
+                return
+            try:
+                import winsound
+            except ImportError:
+                messagebox.showinfo("3초 듣기", "3초 미리 듣기는 Windows에서만 지원됩니다.", parent=win)
+                return
+            try:
+                if preview_dir[0] is None:
+                    preview_dir[0] = Path(tempfile.mkdtemp(prefix="mrec_preview_"))
+                safe_key = "".join(c if c.isalnum() or c in "-_" else "_" for c in spk_key)
+                out_wav = preview_dir[0] / f"{safe_key}.wav"
+                start_s = float(seg.start)
+                end_s = min(float(seg.end), start_s + 3.0)
+                if end_s <= start_s:
+                    end_s = start_s + 0.5
+                audio_io.slice_to_16k_mono(src_wav, out_wav, start_s, end_s)
+                winsound.PlaySound(None, 0)
+                winsound.PlaySound(str(out_wav), winsound.SND_FILENAME | winsound.SND_ASYNC)
+                self.status.set(f"{output.display_name(spk_key)} 샘플 재생 중 ({start_s:.1f}~{end_s:.1f}초)…")
+            except Exception as e:
+                messagebox.showwarning("3초 듣기", f"미리 듣기 재생에 실패했습니다.\n{e}", parent=win)
+
         def render_speakers():
             for child in rows_frame.winfo_children():
                 child.destroy()
             entries.clear()
+            orig_names.clear()
             folder = cur_folder[0]
             if not folder or not (folder / output.RESULT_JSON).is_file():
                 ttk.Label(rows_frame, text="처리결과.json 이 있는 회의 폴더를 선택하면 화자 목록이 표시됩니다.",
@@ -1198,12 +1314,30 @@ class App:
             if not spks:
                 ttk.Label(rows_frame, text="지정할 상대방 화자가 없습니다.", foreground="#555").pack(anchor="w")
                 return
+            has_audio = _find_loop_audio(folder) is not None
             for r_idx, spk_key in enumerate(spks):
-                ttk.Label(rows_frame, text=output.display_name(spk_key)).grid(row=r_idx, column=0, sticky="w", padx=4, pady=2)
-                var = tk.StringVar(value=names.get(spk_key, ""))
+                seg, preview = _pick_sample_utterance(utts, spk_key)
+                ttk.Label(rows_frame, text=output.display_name(spk_key), width=12).grid(
+                    row=r_idx, column=0, sticky="w", padx=4, pady=3)
+                init_val = names.get(spk_key, "")
+                orig_names[spk_key] = init_val
+                var = tk.StringVar(value=init_val)
                 entries[spk_key] = var
-                ttk.Entry(rows_frame, textvariable=var, width=24).grid(row=r_idx, column=1, sticky="we", padx=4, pady=2)
-            rows_frame.columnconfigure(1, weight=1)
+                ttk.Entry(rows_frame, textvariable=var, width=18).grid(
+                    row=r_idx, column=1, sticky="w", padx=4, pady=3)
+                play_btn = ttk.Button(
+                    rows_frame,
+                    text="▶ 3초 듣기",
+                    width=10,
+                    command=lambda f=folder, k=spk_key, s=seg: _play_speaker_sample(f, k, s),
+                )
+                if not has_audio or seg is None:
+                    play_btn.configure(state="disabled")
+                play_btn.grid(row=r_idx, column=2, sticky="w", padx=4, pady=3)
+                ttk.Label(rows_frame, text=preview, foreground="#555", anchor="w").grid(
+                    row=r_idx, column=3, sticky="we", padx=4, pady=3)
+            rows_frame.columnconfigure(3, weight=1)
+            spk_canvas.yview_moveto(0.0)
 
         def pick_folder():
             d = filedialog.askdirectory(title="화자 이름을 지정할 회의 폴더", initialdir=str(self.out_dir), parent=win)
@@ -1217,33 +1351,71 @@ class App:
             folder_var.set(str(f_path))
             render_speakers()
 
-        def apply_all():
-            folder = cur_folder[0]
-            if not folder or not entries:
-                return
-            enrolled_total = 0
-            updated = 0
+        def _on_apply_done(updated: int, enrolled_total: int, err: Exception | None):
+            enrolling[0] = False
+            win_alive = False
             try:
-                for spk_key, var in entries.items():
-                    val = var.get().strip()
-                    if val:
-                        res = pipeline.enroll_speaker_from_result(folder, spk_key, val)
-                        enrolled_total += int(res.get("accepted", 0))
-                        updated += 1
-                    else:
-                        output.apply_names(folder, {spk_key: ""})
-            except Exception as e:
-                messagebox.showerror("화자 이름 지정", f"적용 중 오류가 났습니다.\n{e}", parent=win)
+                win_alive = bool(win.winfo_exists())
+            except tk.TclError:
+                win_alive = False
+            if win_alive:
+                apply_btn.configure(state="normal")
+            if err is not None:
+                self.status.set(f"화자 이름 지정 오류: {err}")
+                if win_alive:
+                    messagebox.showerror("화자 이름 지정", f"적용 중 오류가 났습니다.\n{err}", parent=win)
                 return
-            refresh_profiles()
+            if win_alive:
+                render_speakers()
+                refresh_profiles()
             msg = f"화자 {updated}명의 이름을 결과 파일에 반영했습니다"
             if enrolled_total > 0:
                 msg += f" (음성 지문 샘플 {enrolled_total}개 학습)"
             self.status.set(msg + ".")
-            messagebox.showinfo("화자 이름 지정", msg + ".", parent=win)
+            if win_alive:
+                messagebox.showinfo("화자 이름 지정", msg + ".", parent=win)
+
+        def apply_all():
+            if enrolling[0]:
+                return
+            folder = cur_folder[0]
+            if not folder or not entries:
+                return
+            changed_named: dict[str, str] = {}
+            cleared_map: dict[str, str] = {}
+            for spk_key, var in entries.items():
+                val = var.get().strip()
+                prev = orig_names.get(spk_key, "").strip()
+                if val:
+                    if val != prev:
+                        changed_named[spk_key] = val
+                elif prev:
+                    cleared_map[spk_key] = ""
+            if not changed_named and not cleared_map:
+                messagebox.showinfo("화자 이름 지정", "변경된 화자 이름이 없습니다.", parent=win)
+                return
+
+            enrolling[0] = True
+            apply_btn.configure(state="disabled")
+            self.status.set("화자 이름 반영 및 음성 지문 학습 중…")
+
+            def work():
+                try:
+                    if cleared_map:
+                        output.apply_names(folder, cleared_map)
+                    res_map = pipeline.enroll_speakers_from_result(folder, changed_named) if changed_named else {}
+                    enrolled_total = sum(int(r.get("accepted", 0)) for r in res_map.values())
+                    updated = len(changed_named) + len(cleared_map)
+                    self.root.after(0, lambda: _on_apply_done(updated, enrolled_total, None))
+                except Exception as e:
+                    log.exception("화자 이름 지정/음성 지문 반영 오류")
+                    self.root.after(0, lambda err=e: _on_apply_done(0, 0, err))
+
+            threading.Thread(target=work, name="speaker-enroll", daemon=True).start()
 
         ttk.Button(hdr, text="폴더 고르기…", command=pick_folder).pack(side="right")
-        ttk.Button(top_f, text="적용 및 음성 지문 반영", command=apply_all).pack(anchor="e", padx=6, pady=(0, 6))
+        apply_btn = ttk.Button(top_f, text="적용 및 음성 지문 반영", command=apply_all)
+        apply_btn.pack(anchor="e", padx=6, pady=(0, 6))
 
         render_speakers()
         refresh_profiles()

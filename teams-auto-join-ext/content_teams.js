@@ -524,27 +524,10 @@
     '[data-tid="calling-stage"]',
     '[data-tid="video-gallery"]',
     'button[aria-label*="통화 끊기"]',
-    'button[aria-label*="Hang up" i]',
-    'button[aria-label*="나가기"]',
-    'button[aria-label*="Leave"]'
+    'button[aria-label*="Hang up" i]'
   ];
 
-  const SPEAKER_INDICATOR_SELECTORS = [
-    '[data-tid="voice-level-stream-outline"]',
-    '[data-is-speaking="true"]',
-    '[class*="speaking" i]',
-    '[aria-label*="speaking" i]',
-    '[aria-label*="말하는 중"]',
-    '[data-tid*="roster-participant" i] [data-tid*="speaking" i]',
-    '[data-tid*="participant-item" i] [class*="speaking" i]',
-    '[data-tid*="attendee" i] [class*="speaking" i]',
-    '[role="treeitem"][aria-label*="speaking" i]',
-    '[role="treeitem"][aria-label*="말하는 중"]',
-    '[role="listitem"][aria-label*="speaking" i]',
-    '[role="listitem"][aria-label*="말하는 중"]'
-  ];
-
-  const SPEAKER_CONTAINER_SELECTOR = [
+  const SPEAKER_CONTAINER_SELECTORS = [
     '[data-tid="video-tile"]',
     '[data-tid*="participant-tile"]',
     '[data-tid*="participant-item"]',
@@ -554,7 +537,42 @@
     '[data-cid*="participant"]',
     '[role="listitem"]',
     '[role="treeitem"]'
+  ];
+
+  const SPEAKER_CONTAINER_SELECTOR = SPEAKER_CONTAINER_SELECTORS.join(", ");
+
+  const SELF_CONTAINER_SELECTOR = [
+    '[data-tid="self-video"]',
+    '[data-tid*="self-video" i]',
+    '[data-tid*="selfVideo" i]',
+    '[data-tid*="local-video" i]',
+    '[data-tid*="localVideo" i]',
+    '[data-tid*="me-tile" i]',
+    '[data-tid*="self-tile" i]',
+    '[data-cid*="self-video" i]',
+    '[aria-label*="내 비디오"]',
+    '[aria-label*="My video" i]',
+    '[aria-label*="Self video" i]'
   ].join(", ");
+
+  const EXCLUDED_SPEAKER_ANCESTOR_SELECTOR =
+    'button, [role="tooltip"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="menubar"]';
+
+  const SPEAKER_INDICATOR_SELECTORS = [
+    '[data-tid="voice-level-stream-outline"]',
+    '[data-is-speaking="true"]',
+    '[data-tid*="roster-participant" i] [data-tid*="speaking" i]',
+    '[data-tid*="participant-item" i] [class*="speaking" i]',
+    '[data-tid*="attendee" i] [class*="speaking" i]',
+    ...SPEAKER_CONTAINER_SELECTORS.flatMap((containerSel) => [
+      `${containerSel}[class*="speaking" i]`,
+      `${containerSel}[aria-label*="speaking" i]`,
+      `${containerSel}[aria-label*="말하는 중"]`,
+      `${containerSel} [class*="speaking" i]`,
+      `${containerSel} [aria-label*="speaking" i]`,
+      `${containerSel} [aria-label*="말하는 중"]`
+    ])
+  ];
 
   const SPEAKER_NAME_SELECTORS = [
     '[data-tid="video-tile-name"]',
@@ -581,8 +599,21 @@
     "더 보기",
     "more",
     "participants",
-    "참가자"
+    "참가자",
+    "나",
+    "본인",
+    "you",
+    "me"
   ]);
+
+  const SELF_MARKER_REGEX = /\((?:나|본인|you|me)\)/i;
+
+  function isSelfMarkerText(raw) {
+    if (!raw || typeof raw !== "string") return false;
+    const normalized = raw.replace(/\s+/g, " ").trim();
+    if (!normalized) return false;
+    return SELF_MARKER_REGEX.test(normalized);
+  }
 
   function isInTeamsCall() {
     try {
@@ -615,6 +646,9 @@
     let s = raw.replace(/\s+/g, " ").trim();
     if (!s) return "";
 
+    // Exclude local user / self participant completely so it never pollutes speaker logs
+    if (isSelfMarkerText(s)) return "";
+
     // Strip speaking / status phrases in aria-labels
     s = s
       .replace(/[,·•|\-–—]?\s*(is\s+currently\s+speaking|is\s+speaking|currently\s+speaking|speaking)\b.*$/i, "")
@@ -622,7 +656,7 @@
       .replace(/[,·•|\-–—]?\s*(muted|unmuted|음소거됨|음소거\s*해제됨|음소거)\b.*$/i, "");
 
     // Strip common parenthetical status suffixes (repeat to handle stacked tags like "(외부) (발표자)")
-    const suffixPattern = /\s*\((?:외부|게스트|발표자|주최자|참석자|나|본인|음소거됨|음소거|음소거\s*해제됨|손을\s*듦|대기실|external|guest|presenter|organizer|attendee|you|me|muted|unmuted|hand\s*raised|verified)\)\s*$/i;
+    const suffixPattern = /\s*\((?:외부|게스트|발표자|주최자|참석자|음소거됨|음소거|음소거\s*해제됨|손을\s*듦|대기실|external|guest|presenter|organizer|attendee|muted|unmuted|hand\s*raised|verified)\)\s*$/i;
     let prev;
     do {
       prev = s;
@@ -639,6 +673,20 @@
 
   function isActiveSpeakingElement(el) {
     if (!el || !isVisible(el)) return false;
+
+    // Exclude buttons, tooltips, dialogs, and menus
+    if (el.matches(EXCLUDED_SPEAKER_ANCESTOR_SELECTOR) || el.closest(EXCLUDED_SPEAKER_ANCESTOR_SELECTOR)) {
+      return false;
+    }
+
+    // Must belong to a participant tile / roster item
+    const container = el.closest(SPEAKER_CONTAINER_SELECTOR);
+    if (!container) return false;
+
+    // Exclude self-video / local preview containers
+    if (el.closest(SELF_CONTAINER_SELECTOR) || container.matches(SELF_CONTAINER_SELECTOR)) {
+      return false;
+    }
 
     const isSpeakingAttr = (el.getAttribute("data-is-speaking") || "").toLowerCase();
     if (isSpeakingAttr === "false") return false;
@@ -667,45 +715,46 @@
   }
 
   function extractSpeakerNameFromElement(el) {
+    const container = el.closest(SPEAKER_CONTAINER_SELECTOR);
+    if (!container) return "";
+
+    if (el.closest(SELF_CONTAINER_SELECTOR) || container.matches(SELF_CONTAINER_SELECTOR)) {
+      return "";
+    }
+
     // 1. Direct aria-label mentioning speaking
     const selfAria = el.getAttribute("aria-label") || "";
+    if (isSelfMarkerText(selfAria)) return "";
     if (/speaking|말하는\s*중/i.test(selfAria)) {
       const cleaned = cleanSpeakerName(selfAria);
       if (cleaned) return cleaned;
     }
 
-    // 2. Nearest participant tile / roster container
-    const container = el.closest(SPEAKER_CONTAINER_SELECTOR) || el.parentElement;
-    if (container) {
-      for (const nameSel of SPEAKER_NAME_SELECTORS) {
-        let nameNode = null;
-        try {
-          nameNode = container.querySelector(nameSel);
-        } catch (_) {
-          continue;
-        }
-        if (nameNode) {
-          const text = nameNode.innerText || nameNode.textContent || nameNode.getAttribute("aria-label") || nameNode.getAttribute("title") || "";
-          const cleaned = cleanSpeakerName(text);
-          if (cleaned) return cleaned;
-        }
+    // 2. Nearest participant tile / roster container name selectors
+    for (const nameSel of SPEAKER_NAME_SELECTORS) {
+      let nameNode = null;
+      try {
+        nameNode = container.querySelector(nameSel);
+      } catch (_) {
+        continue;
       }
-
-      const containerLabel = container.getAttribute("aria-label") || container.getAttribute("title") || "";
-      if (containerLabel) {
-        const cleaned = cleanSpeakerName(containerLabel);
+      if (nameNode) {
+        const text = nameNode.innerText || nameNode.textContent || nameNode.getAttribute("aria-label") || nameNode.getAttribute("title") || "";
+        if (isSelfMarkerText(text)) return "";
+        const cleaned = cleanSpeakerName(text);
         if (cleaned) return cleaned;
       }
-
-      const lines = (container.innerText || "")
-        .split(/\r?\n/)
-        .map((line) => cleanSpeakerName(line))
-        .filter(Boolean);
-      if (lines.length > 0) return lines[0];
     }
 
-    // 3. Fallback to element's own title/text
-    return cleanSpeakerName(el.getAttribute("title") || el.innerText || "");
+    // 3. Container's own aria-label / title
+    const containerLabel = container.getAttribute("aria-label") || container.getAttribute("title") || "";
+    if (isSelfMarkerText(containerLabel)) return "";
+    if (containerLabel) {
+      const cleaned = cleanSpeakerName(containerLabel);
+      if (cleaned) return cleaned;
+    }
+
+    return "";
   }
 
   function detectActiveSpeakers() {

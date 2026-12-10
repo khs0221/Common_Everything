@@ -73,7 +73,8 @@ def test_background_transcriber_and_pipeline_tail_merge(tmp_path, monkeypatch):
     transcribe_calls.clear()
 
     job = pipeline.Job(folder, folder / MIC_FILE, folder / LOOP_FILE, language="en",
-                       model="turbo", mic_min_db=-40.0, pre_transcribed=pre)
+                       model="turbo", mic_min_db=-40.0, pre_transcribed=pre,
+                       enable_diarize=False, data_dir=tmp_path / "data")
     res = pipeline.run(job)
     # 꼬리(~4.0초)만 전사됨 (9초 전체가 아님)
     assert len(transcribe_calls) == 2 and all(d <= 4.5 for d in transcribe_calls), transcribe_calls

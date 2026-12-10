@@ -35,7 +35,8 @@ def test_full_pipeline_on_sample(samples, tmp_path, truth):
     folder.mkdir()
     shutil.copy(samples / "sample_mic.flac", folder / "mic.flac")
     shutil.copy(samples / "sample_loop.flac", folder / "loop.flac")
-    res = pipeline.run(pipeline.Job(folder, folder / "mic.flac", folder / "loop.flac", model="turbo"))
+    res = pipeline.run(pipeline.Job(folder, folder / "mic.flac", folder / "loop.flac", model="turbo",
+                                enable_diarize=False, data_dir=tmp_path / "data"))
     assert (folder / output.RECORD_MD).is_file() and (folder / output.COPILOT_TXT).is_file()
     assert not (folder / "_작업중").exists()
     utts, meta, _ = output.load_result_json(folder)
@@ -61,7 +62,8 @@ def test_full_pipeline_on_sample(samples, tmp_path, truth):
 def test_single_file_mode_and_forced_language(samples, tmp_path):
     folder = tmp_path / "one"
     folder.mkdir()
-    res = pipeline.run(pipeline.Job(folder, None, samples / "sample_loop.flac", language="en", model="turbo"))
+    res = pipeline.run(pipeline.Job(folder, None, samples / "sample_loop.flac", language="en", model="turbo",
+                                enable_diarize=False, data_dir=tmp_path / "data"))
     assert res.speakers == ["other"]
     utts, meta, _ = output.load_result_json(folder)
     assert meta["mode"] == "single_file" and meta["language"] == "en"

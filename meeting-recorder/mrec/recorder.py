@@ -337,6 +337,7 @@ class Recorder:
         self._stop = threading.Event()
         self.running = False
         self.started_at: datetime | None = None
+        self.started_epoch_s: float | None = None
         self._pause_lock = threading.Lock()
         self.paused = False
         self._pause_started: float | None = None
@@ -408,6 +409,7 @@ class Recorder:
         # 2) 출발 시각 = 스트림 중 먼저 시작한 시각. 늦은 쪽은 앞을 무음으로 채웁니다.
         self.t0 = min(t.started_at for t in self.tracks.values())
         self.started_at = datetime.now()
+        self.started_epoch_s = time.time()
         self.folder = None
         try:
             self.folder = new_meeting_folder(output_root, self.started_at)
@@ -620,6 +622,7 @@ class Recorder:
         assert self.folder is not None
         info = {
             "started_at": self.started_at.isoformat(timespec="seconds") if self.started_at else None,
+            "started_epoch_s": round(self.started_epoch_s, 3) if self.started_epoch_s is not None else round(time.time(), 3),
             "finished": finished,
             "seconds": round(seconds, 3) if seconds is not None else None,
             "paused_seconds": round(self._paused_total, 3),

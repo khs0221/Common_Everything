@@ -51,7 +51,7 @@ def _unit(*vals: float) -> np.ndarray:
 
 
 def test_diarize_anti_oversegmentation_constants():
-    assert diarize.DEFAULT_THRESHOLD == 0.85
+    assert diarize.DEFAULT_THRESHOLD == 0.68
     assert diarize.MAX_AUTO_SPEAKERS == 15
     assert diarize.MIN_DURATION_ON == 1.2
     assert diarize.MIN_DURATION_OFF == 0.5
@@ -341,3 +341,8 @@ def test_extract_and_enroll_from_wav(monkeypatch, tmp_path):
     )
     assert res == {"accepted": 2, "rejected": 1, "total_samples": 2}
     assert store.list_profiles()[0]["name"] == "이영희"
+
+
+def test_merge_speech_spans_merges_overlaps():
+    merged = diarize._merge_speech_spans([(0.0, 2.0), (1.5, 4.0), (5.0, 6.0)])
+    assert merged == [(0.0, 4.0), (5.0, 6.0)]

@@ -12,7 +12,10 @@ datas = [
     ("samples/sample_mixed_lang.flac", "samples"),
     ("samples/sample_mixed_lang_truth.json", "samples"),
 ]
-hiddenimports = ["sherpa_onnx", "ctranslate2", "tokenizers"]
+hiddenimports = [
+    "sherpa_onnx", "ctranslate2", "tokenizers",
+    "mrec.diarize", "mrec.voiceprint", "mrec.teams_log",
+]
 if sys.platform == "win32":
     hiddenimports += ["soundcard", "soundcard.mediafoundation"]
 

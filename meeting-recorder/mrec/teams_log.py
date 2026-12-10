@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +16,7 @@ from pathlib import Path
 from .voiceprint import MIN_ENROLL_SEC, default_data_dir
 
 _WINDOW_PAD_S = 10.0
+log = logging.getLogger("mrec")
 
 
 @dataclass(frozen=True)
@@ -65,28 +68,43 @@ def load_teams_intervals(
     win_end = float(rec_start_epoch_s) + float(rec_duration_s) + _WINDOW_PAD_S
 
     events: list[tuple[float, tuple[str, ...]]] = []
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(obj, dict) or "ts_ms" not in obj:
-                    continue
-                try:
-                    ts_s = float(obj["ts_ms"]) / 1000.0
-                except (TypeError, ValueError):
-                    continue
-                if ts_s < win_start or ts_s > win_end:
-                    continue
-                speakers = _normalize_speakers(obj.get("speakers", []))
-                events.append((ts_s, speakers))
-    except OSError:
+    lines: list[str] | None = None
+    for attempt in range(3):
+        try:
+            with open(path, "r", encoding="utf-8-sig") as fh:
+                lines = fh.readlines()
+            break
+        except PermissionError as e:
+            if attempt < 2:
+                time.sleep(0.1)
+                continue
+            log.warning("Teams 로그 파일 읽기 권한 오류(%s): %s", path, e)
+            return []
+        except OSError as e:
+            log.warning("Teams 로그 파일 읽기 실패(%s): %s", path, e)
+            return []
+
+    if not lines:
         return []
+
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or "ts_ms" not in obj:
+            continue
+        try:
+            ts_s = float(obj["ts_ms"]) / 1000.0
+        except (TypeError, ValueError):
+            continue
+        if ts_s < win_start or ts_s > win_end:
+            continue
+        speakers = _normalize_speakers(obj.get("speakers", []))
+        events.append((ts_s, speakers))
 
     if not events:
         return []
