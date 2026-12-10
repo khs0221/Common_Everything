@@ -7,7 +7,7 @@ on:
       - ".github/workflows/dividend-backtest-lint.yml"
   push:
     branches:
-      - copilot/ai-coding-curriculum
+      - main
     paths:
       - "dividend-backtest/**"
 

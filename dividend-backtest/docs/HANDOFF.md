@@ -1,33 +1,32 @@
 # 배당성장주 시스템 종합 정리 & 다음 세션 인수인계 (`HANDOFF.md`)
 
-> **버전 / 최종 업데이트:** `v2026-12-09` (KST) — **최신 통합 기준선 (이전 2026-12-06 구버전 이력 정리 완료)**  
-> **기본 브랜치 / PR:** `Common_Everything` → `copilot/ai-coding-curriculum` (`PR #10~#21 MERGED`, **`PR #23` 오픈: `12~21번` 심층확장·하네스 반영**)  
-> **보안 원칙:** 본 문서는 **Public 저장소용 인수인계 문서**입니다. 개인 계좌 금액·보유 수량·가족 명의·Google Drive/Sheet ID·API 키는 일절 기록하지 않습니다.
+> **버전 / 최종 업데이트:** `v2026-12-10` (KST) — **공개 저장소 기준선 (`01~22번` + 린트/PII 게이트 강화)**  
+> **기본 브랜치 / PR:** `Common_Everything` → `main` (`PR #10~#21 MERGED`, **`PR #23`: `12~22번` 심층확장·파이프라인 연동·보안 강화**)  
+> **보안 원칙:** 본 문서는 **Public 저장소용 인수인계 문서**입니다. 개인 계좌 금액·보유 수량·가족 명의·Google Drive/Sheet ID·API 키·비공개 저장소명·외부 블로그 주소는 일절 기록하지 않습니다. *(개인 운영 핸드오프는 Google Drive 전용 문서에서 독립 관리합니다.)*
 
 ---
 
-## 1. 한눈에 보는 시스템 구성 (2026-12-09 기준)
+## 1. 한눈에 보는 시스템 구성 (2026-12-10 기준)
 
-| 영역 | 담당 저장소 | 실행 방식 | 최신 상태 |
+| 영역 | 담당 모듈 | 실행 방식 | 최신 상태 |
 |---|---|---|---|
-| **일상 공시 감시 · 정기 판정 · 월간 스크리너** | 비공개 운영 트래커 (`dividnd-stock-tracker`) | GitHub Actions **완전 자동** (텔레그램 + 시트) | ✅ 독립 가동 중 *(투트랙 원칙 — 읽기 전용 경계)* |
-| **실전 의사결정 리포트 5종 (`01~05번`)** | `Common_Everything/dividend-backtest` | Google Colab 수동 실행 → PDF/모바일 HTML | ✅ `04번 v2`·3층 기업행위 보정·`05번` 연동 완료 |
-| **21.6년 KRX 생존편향 0% 검증 6종 (`06~11번`)** | `Common_Everything/dividend-backtest` | Google Colab 수동 실행 | ✅ `06~11번` 기준선 100% 통일 · B층 사이클 출구 검증 완료 |
-| **심층 연구 · 인터랙티브 도구 10종 (`12~21번`)** | `Common_Everything/dividend-backtest` | Google Colab 수동 실행 (`PR #23`) | ✅ **10종 신규 완료** (IR PDF · 도미노 · 목표가편향 · 10년약속 · 첫삭감전조 · 생존게임v2 · 2027 4계좌절세v5.1 · **Even-If-Not 2차필터**) |
-| **이중언어 블로그 & 인터랙티브 실험실** | `dividend-survival-log` (**Private**) | Cloudflare Pages 자동 배포 (`09:00 KST` 예약발행) | ✅ 익명 도메인(`div-survival.pages.dev`) 이전 · 실험실 3카드 허브 + 03번 절세 도구 라이브 |
+| **일상 공시 감시 · 정기 판정** | 비공개 자동 운영 트래커 *(독립 분리)* | 스케줄 자동 실행 | ✅ 투트랙 독립 운영 *(본 공개 저장소와 완전 분리)* |
+| **실전 의사결정 리포트 5종 (`01~05번`)** | `dividend-backtest/notebooks/` | Google Colab 수동 실행 → CSV/PDF/모바일 HTML | ✅ `04번 v2`·`04↔05` 정성 스키마 일치·`screener_candidates_latest.csv` 연동 완료 |
+| **21.6년 KRX 생존편향 0% 검증 6종 (`06~11번`)** | `dividend-backtest/notebooks/` | Google Colab 수동 실행 | ✅ `06~11번` 기준선 100% 통일 · B층 사이클 출구 검증 완료 |
+| **심층 연구 · 인터랙티브 도구 11종 (`12~22번`)** | `dividend-backtest/notebooks/` | Google Colab 수동 실행 (`PR #23`) | ✅ **11종 완료** (데이터공장 · IR PDF · 도미노 · 목표가편향 · 말투스캔 · 10년약속 · 첫삭감전조 · 생존게임v2 · 2027 4계좌절세v5.1 · Even-If-Not V2.2 · **10년 말과행동 추적관찰**) |
 
 ---
 
-## 2. 노트북 전체 카탈로그 (총 26종 · 린트/PII 0건 통과)
+## 2. 노트북 전체 카탈로그 (총 27종 · 린트/PII/메타데이터 게이트 통과)
 
 ### ① 실전 운용 5종 (`01~05번`)
 | # | 노트북 | 핵심 기능 | API 키 | 권장 주기 |
 |---|---|---|---|---|
-| **01** | `colab_dividend_cashflow_sim.ipynb` | 10년 배당 현금흐름(몬테카를로 5,000회) · 2026 분리과세 · 건보료 경보 · 실질구매력 | 불필요 | 반기 1회 |
+| **01** | `colab_dividend_cashflow_sim.ipynb` | 10년 배당 현금흐름(몬테카를로 5,000회) · 분리과세 · 건보료 경보 · 실질구매력 | 불필요 | 반기 1회 |
 | **02** | `colab_portfolio_stress_test.ipynb` | 8대 위기 스트레스 테스트 · 10년 주간 상관 히트맵 · 3단계 행동 매뉴얼 | 불필요 | 반기 1회 |
 | **03** | `colab_preferred_tracker.ipynb` | 우선주 vs 보통주 10년 총수익 · 괴리율 백분위 · TTM/FY 분리 · 유동성 10억 경보 | 불필요 | 분기 1회 |
-| **04** | `colab_screener.ipynb` | 전 종목 스크리너 v2 (생존DNA 그레이엄27 · 알파 30/30/40 · 총환원형 레이더 · 모바일 HTML) | 무료 `DART` | 연 1회 (4~5월) |
-| **05** | `colab_qualitative_ai_monitor.ipynb` | OpenDART 공시 원문 + IR PDF 정성 감사 (`04번` 연동 CSV 출력) | 무료 `DART` (+선택 `GEMINI`) | 분기 1회 |
+| **04** | `colab_screener.ipynb` | 전 종목 스크리너 v2 (생존DNA 그레이엄27 · 알파 30/30/40 · 총환원형 레이더 · `05번` 정성 연동 · `screener_candidates_latest.csv` 출력 · 모바일 HTML) | 무료 `DART` | 연 1회 (4~5월) |
+| **05** | `colab_qualitative_ai_monitor.ipynb` | OpenDART 공시 원문 + IR PDF 정성 감사 (`04번` 후보 CSV 자동 입력 · `유지/관찰/재검토` 표준 스키마 출력 · 모바일 HTML) | 무료 `DART` (+선택 `GEMINI`) | 분기 1회 |
 
 ### ② 21.6년 KRX 생존편향 0% 전략 검증 6종 (`06~11번`)
 | # | 노트북 | 핵심 검증 내용 |
@@ -39,10 +38,10 @@
 | **10** | `colab_kr_smallcap_liquidity_ab.ipynb` | 소형주 시총(3,000억 vs 1,000억) · 유동성 5시나리오 · `04번` 실전정합 검증 |
 | **11** | `colab_b_cycle_rotation_21y.ipynb` | B층 반도체 사이클 출구·주도주 로테이션 21년 검증 (출구 1순위: 본업 A50·C50 안착) |
 
-### ③ 심층 연구 · 인터랙티브 도구 10종 (`12~21번`, PR #23)
+### ③ 심층 연구 · 인터랙티브 도구 11종 (`12~22번`, PR #23)
 | # | 노트북 | 핵심 기능 | API 키 |
 |---|---|---|---|
-| **12** | `colab_blog_lab_factory.ipynb` | 21.6년 KRX 요약 CSV → 블로그 실험실(`/ko/lab/`)용 익명 `lab_data.json` 생성 | 불필요 |
+| **12** | `colab_blog_lab_factory.ipynb` | 21.6년 KRX 요약 CSV + 말투 통계 + 2027 절세 파라미터 → 익명 `lab_data.json` 생성 공장 | 불필요 |
 | **13** | `colab_ir_report_deep_analyzer.ipynb` | 네이버 증권 리포트·NDR PDF 전문 추출 + 최신 뉴스 + DART 2개년 배당 말투 비교 | 불필요 *(선택 `DART`)* |
 | **14** | `colab_domino_network_map.ipynb` | DART 출자·지배구조 + 7대 매크로 충격 도미노 지도 & 가짜 분산 감지기 | 불필요 *(선택 `DART`)* |
 | **15** | `colab_broker_bias_scorer.ipynb` | 증권사 과거 목표가 vs 실제 3·6·12개월 주가 대조 · 적중률 랭킹 · 낙관 편향 보정 | 불필요 |
@@ -50,14 +49,25 @@
 | **17** | `colab_10y_promise_vs_outcome.ipynb` | 10년(FY2015~FY2024) 사업보고서 약속 vs 이듬해 실제 배당·소각 백테스트 (949건) | 무료 `DART` |
 | **18** | `colab_first_cut_early_warning.ipynb` | 21년 5년 무삭감 배당주의 사상 첫 배당 삭감 D-12개월 전조 지도 (4,993건) | 불필요 |
 | **19** | `colab_crash_game_generator.ipynb` | `1in8b.life` 스타일 랜덤 10년(2005~2016 실측) 배당성장 생존 시뮬레이터 v2 | 불필요 |
-| **20** | `colab_asset_location_tax_optimizer.ipynb` | 2027 4계좌 절세 Best 1·2·3 · 매년 1월 이체 로드맵 · ISA 3년전환 vs 1억유지 · 2026.7.1 0.55배 외국공제 *(블로그 실험실 03번 반영)* | 불필요 |
-| **21** | `colab_even_if_not_screener.ipynb` | **「만약 ~하지 않아도(Even-If-Not)」 2차 필터** — 무성장 본업 EPV 바닥 vs 뉴스·리포트 기대감(If) 2×2 매트릭스 · 공짜 옵션형 판별 · 이익 할인 스트레스 HTML | 불필요 |
+| **20** | `colab_asset_location_tax_optimizer.ipynb` | 2027 4계좌 절세 Best 1·2·3 · 매년 1월 이체 로드맵 · ISA 3년전환 vs 1억유지 · 2026.7.1 0.55배 외국공제 | 불필요 |
+| **21** | `colab_even_if_not_screener.ipynb` | **「만약 ~하지 않아도(Even-If-Not)」 2차 필터** — 과거 중앙값+선행 이익 혼합 EPV · 업종별 WACC · `cycle_mismatch` · `04번` 환원율 폴백 · 뉴스 중복제거/문맥 필터 · 2×2 매트릭스 HTML | 불필요 |
+| **22** | `colab_10y_promise_vs_action.ipynb` | **10년 기사·공시·IR 말과 행동 추적관찰** — 과거 RSS 분할조회(구사명 별칭) ↔ 10년 공시 행동(배당·소각 vs 모회사/자회사 희석 vs 차질) ↔ 월봉 주가·MDD 추적 HTML | 불필요 *(선택 `DART`)* |
 
 *(아카이브 5종: `colab_backtest`, `colab_alpha_lab`, `colab_pit_builder`, `colab_final_portfolio_backtest`, `colab_blind_oos_lab` — `06~11번`이 상위 호환)*
 
 ---
 
-## 3. 확정 백테스트 기준선 & 객관적 한계
+## 3. 자동 파이프라인 연결 (`04 → 21 → 22 → 05`)
+
+* 모든 최신 실행 산출물은 공통 기준 디렉터리(`dividend_lab_outputs/`) 아래 단계별로 자동 연결됩니다(기존 레거시 폴더 폴백 호환):
+  1. `04번` → `dividend_lab_outputs/screener/screener_candidates_latest.csv`
+  2. `21번` → `04번` CSV 자동 입력 → `dividend_lab_outputs/even_if_not/` (`quad`, `cycle_mismatch` 포함)
+  3. `22번` → `21번`(또는 `04번`) CSV 자동 입력 → `dividend_lab_outputs/promise_vs_action/` (`grade`, `subsidiary_dilution_cnt` 포함)
+  4. `05번` → `04번` 후보 CSV 자동 입력 → `dividend_lab_outputs/qualitative/qualitative_summary_latest.csv` → 다음 회차 `04번`에 자동 피드백
+
+---
+
+## 4. 확정 백테스트 기준선 & 객관적 한계
 
 | 전략 (2005-04 ~ 2026-11 · 생존편향 0%) | 21년 연복리(CAGR) | 최근 11.6년 OOS | 해석 |
 |---|---|---|---|
@@ -68,10 +78,9 @@
 
 ---
 
-## 4. 다음 에이전트 세션을 위한 필수 수칙 (`AGENTS.md` 연동)
+## 5. 다음 에이전트 세션을 위한 필수 수칙 (`AGENTS.md` 연동)
 
 1. **Confirm-Before-Build 하네스 (`AGENTS.md`):** 새 노트북 제작, UI/수식 개편, 다중 파일 수정, Drive 갱신, 커밋·푸시 전 반드시 **핵심 목표·변경 범위·가정/제약·확인 요청** 4항목으로 1회 확인 후 실행합니다.
-2. **투트랙 경계 엄수:** 비공개 `dividnd-stock-tracker`는 명시적 승인 없이 절대 수정·푸시 금지.
-3. **공개 저장소 프라이버시 & 품질 게이트:** 커밋 전 반드시 `python3 dividend-backtest/tools/check_notebooks.py`를 실행해 `0 undefined names, 0 syntax errors, 0 PII matches`를 확인하고, noreply 작성자(`khs0221 <328919994+khs0221@users.noreply.github.com>`)로 커밋합니다.
-4. **비공개 마스터 인수인계서 참조:** Google Drive 접근이 가능한 세션은 `Colab Notebooks/HANDOFF_dividend_system_2026-12-09_LATEST.md`를 최우선으로 읽어 최신 활성 Drive 파일 ID를 확인합니다.
-5. **Drive Colab 갱신 규칙:** `gdrive mutate update <FILE_ID> <LOCAL_PATH> --mime-type "application/vnd.google.colaboratory"` 필수 지정.
+2. **투트랙 경계 엄수:** 비공개 운영 저장소 및 외부 익명 서비스는 본 공개 저장소에서 언급·수정하지 않습니다.
+3. **공개 저장소 프라이버시 & 품질 게이트:** 커밋 전 반드시 `python3 dividend-backtest/tools/check_notebooks.py`를 실행해 `0 undefined names, 0 syntax errors, 0 executionInfo/outputs, 0 PII/link matches`를 확인하고, noreply 작성자(`khs0221 <328919994+khs0221@users.noreply.github.com>`)로 커밋합니다.
+4. **Drive Colab 갱신 규칙:** `gdrive mutate update <FILE_ID> <LOCAL_PATH> --mime-type "application/vnd.google.colaboratory"` 필수 지정.

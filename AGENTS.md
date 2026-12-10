@@ -11,7 +11,8 @@ Before building a new Colab notebook, redesigning UI/formulas, modifying multipl
 
 ## Non-Negotiable Rules (`dividend-backtest`)
 - Never expose personal balances, share counts, average cost, family account names, Google Drive/Sheet IDs, or API keys in any notebook, README, or output.
-- Never edit the private `dividnd-stock-tracker` repository (strict two-track read-only boundary).
+- Never edit private operational tracker repositories from this public repo workflow (strict two-track read-only boundary).
+- Never mention private repositories or anonymous external blog domains inside public notebooks, READMEs, or docs.
 - Always run `python3 dividend-backtest/tools/check_notebooks.py` and confirm `0 undefined names, 0 syntax errors, 0 PII matches` before committing.
 - When updating Colab notebooks on Google Drive in-place, always pass `--mime-type "application/vnd.google.colaboratory"`.
 - Always commit using the repository's noreply git author identity (`khs0221 <328919994+khs0221@users.noreply.github.com>`).
