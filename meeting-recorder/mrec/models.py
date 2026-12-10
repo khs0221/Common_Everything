@@ -1,6 +1,6 @@
 """동봉 모델 목록과 확인.
 
-모델은 빌드 때 `tools/convert_models_int8.py`(whisper int8 변환)와 `tools/download_models.py`(VAD)가
+모델은 빌드 때 `tools/convert_models_int8.py`(whisper int8 변환)와 `tools/download_models.py`(VAD·화자 분리)가
 exe 옆 `models/` 폴더에 넣습니다. 실행 중에는 내려받지 않습니다.
 """
 from __future__ import annotations
@@ -15,7 +15,15 @@ WHISPER_SMALL_DIR = "faster-whisper-small-int8"             # 발언 단위 언�
 WHISPER_TURBO_DIR = "faster-whisper-large-v3-turbo-int8"    # 글로 옮기기(large-v3-turbo, int8 저장, R6)
 WHISPER_DIR = WHISPER_SMALL_DIR  # 토크나이저(용어 힌트 토큰 수 세기)
 WHISPER_DIRS = {"small": WHISPER_SMALL_DIR, "turbo": WHISPER_TURBO_DIR}
+SEGMENTATION = "sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx"
+EMBEDDING = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
 VAD = "silero_vad.onnx"
+
+_OPTIONAL_DIARIZE_RELS = {
+    SEGMENTATION,
+    "sherpa-onnx-pyannote-segmentation-3-0/LICENSE",
+    EMBEDDING,
+}
 
 GH = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 # small / turbo int8: 원본 openai/whisper-*(MIT, 아래 커밋)를 빌드 때 CTranslate2 변환기로 직접 int8 저장
@@ -73,6 +81,15 @@ FILES: tuple[ModelFile, ...] = (
               "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd", convert="turbo-int8"),
     ModelFile(f"{WHISPER_TURBO_DIR}/vocabulary.json", "",
               "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1", convert="turbo-int8"),
+    # 화자 분리(pyannote segmentation-3.0 int8) 및 화자 임베딩(3D-Speaker CAM++)
+    ModelFile(SEGMENTATION, f"{GH}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+              "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
+              archive_member="sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx"),
+    ModelFile("sherpa-onnx-pyannote-segmentation-3-0/LICENSE",
+              f"{GH}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+              "", archive_member="sherpa-onnx-pyannote-segmentation-3-0/LICENSE"),
+    ModelFile(EMBEDDING, f"{GH}/speaker-recongition-models/{EMBEDDING}",
+              "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"),
     ModelFile(VAD, f"{GH}/asr-models/silero_vad.onnx",
               "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
 )
@@ -92,10 +109,21 @@ def missing_models(root: Path | None = None) -> list[str]:
     return [f.rel for f in FILES if not (root / f.rel).is_file() or (root / f.rel).stat().st_size == 0]
 
 
+def has_diarize_models(root: Path | None = None) -> bool:
+    """화자 분리·임베딩 모델이 디스크에 모두 있는지 확인합니다."""
+    root = root or models_dir()
+    for rel in (SEGMENTATION, EMBEDDING):
+        p = root / rel
+        if not p.is_file() or p.stat().st_size == 0:
+            return False
+    return True
+
+
 def missing_for(model: str, auto_language: bool = True, root: Path | None = None) -> list[str]:
     """이 처리에 필요한 파일 중 없는 것(감사 R4 E2: 한 모델만 없어도 다른 품질은 쓸 수 있게).
 
-    필요한 것: whisper 가 아닌 모델(VAD) + 고른 whisper 모델 + 언어 자동이면 판별용 small.
+    필요한 것: VAD + 고른 whisper 모델 + 언어 자동이면 판별용 small.
+    화자 분리 모델은 없어도 2트랙(나/상대방)으로 안전하게 동작하므로 필수로 막지 않습니다.
     """
     root = root or models_dir()
     need_dirs = {WHISPER_DIRS[model]}
@@ -104,6 +132,8 @@ def missing_for(model: str, auto_language: bool = True, root: Path | None = None
     all_dirs = set(WHISPER_DIRS.values())
     out = []
     for f in FILES:
+        if f.rel in _OPTIONAL_DIARIZE_RELS:
+            continue
         top = f.rel.split("/")[0]
         if top in all_dirs and top not in need_dirs:
             continue

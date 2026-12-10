@@ -1,5 +1,6 @@
-from mrec.merge import (ME, OTHER, UNKNOWN, Utterance, join_utterances, loop_utterances, mark_low_conf,
-                        merge_tracks, mic_utterances, speakers_in)
+from mrec.diarize import Turn
+from mrec.merge import (ME, OTHER, UNKNOWN, Utterance, assign_speakers_hybrid, join_utterances,
+                        loop_utterances, mark_low_conf, merge_tracks, mic_utterances, speakers_in)
 from mrec.transcribe import Segment, Word
 
 
@@ -21,6 +22,56 @@ def test_speakers_in_orders_other_then_legacy():
     utts = [Utterance(0, 1, "spk10", "x"), Utterance(0, 1, OTHER, "partner"),
             Utterance(1, 2, ME, "me"), Utterance(2, 3, "spk2", "old"), Utterance(3, 4, UNKNOWN, "?")]
     assert speakers_in(utts) == [OTHER, "spk2", "spk10", UNKNOWN]
+
+
+def test_speakers_in_preserves_appearance_order_for_teams_speakers():
+    utts = [
+        Utterance(0, 1, ME, "hi"),
+        Utterance(1, 2, "t:박OO", "a"),
+        Utterance(3, 4, "t:김OO", "b"),
+        Utterance(5, 6, "spk1", "c"),
+    ]
+    assert speakers_in(utts) == ["spk1", "t:박OO", "t:김OO"]
+
+
+def test_assign_speakers_hybrid_priorities():
+    segs = [
+        Segment(0.0, 2.0, "from teams", "ko"),
+        Segment(3.0, 5.0, "overlap spk2", "ko"),
+        Segment(6.0, 7.0, "near spk2", "ko"),
+        Segment(20.0, 22.0, "far fallback", "ko"),
+    ]
+    turns = [
+        Turn(0.0, 2.0, 0),   # spk1 (overridden by teams_assigned[0])
+        Turn(2.8, 5.2, 1),   # spk2 (overlaps seg 1, within 1.5s of seg 2)
+    ]
+    utts = assign_speakers_hybrid(
+        segs,
+        turns=turns,
+        teams_assigned={0: "김OO"},
+    )
+    assert [(u.speaker, u.text) for u in utts] == [
+        ("t:김OO", "from teams"),
+        ("spk2", "overlap spk2 near spk2"),
+        (OTHER, "far fallback"),
+    ]
+
+
+def test_assign_speakers_hybrid_unifies_voiceprint_with_teams_name():
+    segs = [
+        Segment(0.0, 3.0, "teams part", "ko"),
+        Segment(3.5, 6.0, "diarize part", "ko"),
+    ]
+    turns = [Turn(3.4, 6.0, 0)]  # spk1
+    utts = assign_speakers_hybrid(
+        segs,
+        turns=turns,
+        teams_assigned={0: "김OO"},
+        voiceprint_names={"spk1": "김OO"},
+    )
+    assert len(utts) == 1
+    assert utts[0].speaker == "t:김OO"
+    assert utts[0].text == "teams part diarize part"
 
 
 def test_long_monologue_is_split_into_lines():

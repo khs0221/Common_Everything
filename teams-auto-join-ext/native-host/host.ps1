@@ -58,6 +58,39 @@ try {
             & $shutdownExe /a *>$null
             Write-NativeMessage @{ ok = $true; message = "shutdown_cancelled"; exitCode = $LASTEXITCODE }
         }
+        "log_speaker" {
+            $logDir = Join-Path $env:LOCALAPPDATA "MeetingRecorder"
+            if (-not (Test-Path -LiteralPath $logDir)) {
+                New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+            }
+            $logPath = Join-Path $logDir "teams_speakers.jsonl"
+
+            $tsMs = if ($null -ne $msg.ts_ms) { [int64]$msg.ts_ms } else { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+            $speakers = @()
+            if ($null -ne $msg.speakers) {
+                $speakers = @($msg.speakers | ForEach-Object { [string]$_ })
+            }
+            $meetingTitle = if ($null -ne $msg.meeting_title) { [string]$msg.meeting_title } else { "" }
+
+            $entry = [ordered]@{
+                ts_ms         = $tsMs
+                speakers      = $speakers
+                meeting_title = $meetingTitle
+            }
+            $line = $entry | ConvertTo-Json -Compress
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::AppendAllText($logPath, $line + "`n", $utf8NoBom)
+
+            $fileInfo = Get-Item -LiteralPath $logPath -ErrorAction SilentlyContinue
+            if ($null -ne $fileInfo -and $fileInfo.Length -gt 5242880) {
+                $tailLines = @(Get-Content -LiteralPath $logPath -Tail 20000 -Encoding UTF8)
+                $tmpPath = "$logPath.tmp"
+                [System.IO.File]::WriteAllLines($tmpPath, [string[]]$tailLines, $utf8NoBom)
+                Move-Item -LiteralPath $tmpPath -Destination $logPath -Force
+            }
+
+            Write-NativeMessage @{ ok = $true }
+        }
         default {
             Write-NativeMessage @{ ok = $false; error = "unknown_action" }
         }

@@ -270,27 +270,31 @@ class App:
         self.meeting_terms_entry.grid(row=2, column=1, columnspan=2, sticky="we", padx=6, pady=3)
         ttk.Label(f, text="쉼표로 구분해 넣으면 이번 회의의 인식 힌트와 교정 용어 최상단에 우선 반영됩니다.",
                   foreground="#555").grid(row=3, column=0, columnspan=3, sticky="w", padx=6)
+        ttk.Label(f, text="참석자(선택, 쉼표 구분)").grid(row=4, column=0, sticky="w", padx=6, pady=3)
+        self.attendees_var = tk.StringVar(value="")
+        self.attendees_entry = ttk.Entry(f, textvariable=self.attendees_var, width=42)
+        self.attendees_entry.grid(row=4, column=1, columnspan=2, sticky="we", padx=6, pady=3)
         self.speed_var = tk.StringVar(value=SPEED_NOTE.format(m=SPEED_FACTOR))
         ttk.Label(f, textvariable=self.speed_var, foreground="#555").grid(
-            row=4, column=0, columnspan=3, sticky="w", padx=6)
+            row=5, column=0, columnspan=3, sticky="w", padx=6)
         self.glossary_var = tk.StringVar(value="")
         ttk.Label(f, textvariable=self.glossary_var, foreground="#555", wraplength=420).grid(
-            row=5, column=0, columnspan=2, sticky="w", padx=6)
-        ttk.Button(f, text="용어 파일 열기", command=self.open_glossary).grid(row=5, column=2, padx=6, pady=2)
+            row=6, column=0, columnspan=2, sticky="w", padx=6)
+        ttk.Button(f, text="용어 파일 열기", command=self.open_glossary).grid(row=6, column=2, padx=6, pady=2)
         self._update_glossary_note()
         self.auto_var = tk.BooleanVar(value=self.settings.get("auto_process", True))
         ttk.Checkbutton(f, text="녹음을 멈추면 바로 글로 옮기기", variable=self.auto_var).grid(
-            row=6, column=0, columnspan=2, sticky="w", padx=6, pady=3)
+            row=7, column=0, columnspan=2, sticky="w", padx=6, pady=3)
         self.bg_transcribe_var = tk.BooleanVar(value=bool(self.settings.get("bg_transcribe", False)))
         ttk.Checkbutton(
             f, text="녹음 중 미리 글로 옮기기 (끝난 뒤 대기 단축, PC 부하·팬 소음 증가 가능)",
-            variable=self.bg_transcribe_var).grid(row=7, column=0, columnspan=3, sticky="w", padx=6, pady=2)
+            variable=self.bg_transcribe_var).grid(row=8, column=0, columnspan=3, sticky="w", padx=6, pady=2)
         self.prog = ttk.Progressbar(f, maximum=100, length=300)
-        self.prog.grid(row=8, column=0, columnspan=2, sticky="we", padx=6, pady=4)
+        self.prog.grid(row=9, column=0, columnspan=2, sticky="we", padx=6, pady=4)
         self.cancel_btn = ttk.Button(f, text="처리 취소", command=self.cancel_processing, state="disabled")
-        self.cancel_btn.grid(row=8, column=2, padx=6)
+        self.cancel_btn.grid(row=9, column=2, padx=6)
         self.prog_var = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.prog_var).grid(row=9, column=0, columnspan=3, sticky="w", padx=6)
+        ttk.Label(f, textvariable=self.prog_var).grid(row=10, column=0, columnspan=3, sticky="w", padx=6)
         f.columnconfigure(1, weight=1)
 
         f = ttk.LabelFrame(self.root, text="4. 결과")
@@ -300,6 +304,8 @@ class App:
         ttk.Button(f, text="저장 폴더 바꾸기", command=self.change_out_dir).grid(row=0, column=2, padx=6, pady=3)
         self.open_btn = ttk.Button(f, text="결과 폴더 열기", command=self.open_result, state="disabled")
         self.open_btn.grid(row=1, column=0, padx=6, pady=4, sticky="w")
+        self.speaker_btn = ttk.Button(f, text="화자 이름 지정 / 음성 지문…", command=self.open_speaker_dialog)
+        self.speaker_btn.grid(row=1, column=1, columnspan=2, padx=6, pady=4, sticky="w")
         self.reproc_btn = ttk.Button(f, text="회의 폴더 다시 처리…", command=self.reprocess_folder)
         self.reproc_btn.grid(row=2, column=0, padx=6, pady=4, sticky="w")
         self.file_btn = ttk.Button(f, text="음성 파일 하나 처리…", command=self.process_single_file)
@@ -440,11 +446,14 @@ class App:
     def _check_models(self):
         missing = models.missing_models()
         if missing:
-            if not models.missing_for(TRANSCRIBE_MODEL, auto_language=False):
+            if not models.missing_for(TRANSCRIBE_MODEL, auto_language=True):
+                log.info("화자 분리 모델 없음(2트랙으로 동작): %s", missing)
+            elif not models.missing_for(TRANSCRIBE_MODEL, auto_language=False):
                 self.status.set("언어 판별 모델 파일이 없습니다. 회의 언어를 '영어' 나 '한국어' 로 정하면 처리할 수 있습니다.")
+                log.error("모델 없음: %s", missing)
             else:
                 self.status.set("모델 파일이 없습니다. 압축을 다시 풀어 주십시오(models 폴더 필요).")
-            log.error("모델 없음: %s", missing)
+                log.error("모델 없음: %s", missing)
         elif not paths.path_is_safe_for_native(paths.models_dir()):
             messagebox.showwarning(
                 "폴더 위치", "프로그램 폴더 경로에 한글이 있어 모델을 못 읽을 수 있습니다.\n"
@@ -936,6 +945,17 @@ class App:
 
         return glossary.parse_terms(self.meeting_terms_var.get())
 
+    def _attendees(self) -> list[str]:
+        raw = self.attendees_var.get()
+        seen: set[str] = set()
+        out: list[str] = []
+        for part in raw.replace(";", ",").split(","):
+            name = part.strip()
+            if name and name not in seen:
+                seen.add(name)
+                out.append(name)
+        return out
+
     def _update_glossary_note(self):
         try:
             from . import glossary
@@ -969,6 +989,7 @@ class App:
         job.guard = bool(self.settings.get("tail_text_guard", True))  # 설정 파일에서 false 로 끌 수 있음
         job.recheck_unsure = bool(self.settings.get("recheck_unsure", False))  # 기본 끔(R6 되돌림)
         job.extra_terms = self._meeting_terms()
+        job.attendees = self._attendees()
         job.mic_min_db = self._mic_min_db()
         self._update_glossary_note()  # 사용자가 용어 파일을 고쳤을 수 있음
         self.settings.update({"language": self._lang(), "auto_process": bool(self.auto_var.get()),
@@ -1100,6 +1121,132 @@ class App:
 
     def open_result(self):
         open_folder(self.last_folder or self.out_dir)
+
+    def open_speaker_dialog(self):
+        """화자 이름 지정(음성 지문 반영) 및 저장된 음성 지문 프로필 관리 창을 엽니다."""
+        from . import merge, output, voiceprint
+
+        win = tk.Toplevel(self.root)
+        win.title("화자 이름 지정 / 음성 지문 관리")
+        win.transient(self.root)
+        win.minsize(460, 320)
+
+        cur_folder = [self.last_folder if (self.last_folder and (self.last_folder / output.RESULT_JSON).is_file()) else None]
+
+        top_f = ttk.LabelFrame(win, text="회의 폴더 화자 이름 지정")
+        top_f.pack(fill="x", padx=8, pady=6)
+
+        hdr = ttk.Frame(top_f)
+        hdr.pack(fill="x", padx=6, pady=4)
+        folder_var = tk.StringVar(value=str(cur_folder[0]) if cur_folder[0] else "(처리된 회의 폴더를 고르십시오)")
+        ttk.Label(hdr, textvariable=folder_var, wraplength=320).pack(side="left", fill="x", expand=True)
+
+        rows_frame = ttk.Frame(top_f)
+        rows_frame.pack(fill="x", padx=6, pady=4)
+        entries: dict[str, tk.StringVar] = {}
+
+        vp_f = ttk.LabelFrame(win, text="저장된 음성 지문 프로필")
+        vp_f.pack(fill="both", expand=True, padx=8, pady=6)
+        vp_list = tk.Listbox(vp_f, height=6, exportselection=False)
+        vp_list.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=6)
+        vp_sb = ttk.Scrollbar(vp_f, orient="vertical", command=vp_list.yview)
+        vp_sb.pack(side="left", fill="y", pady=6)
+        vp_list.configure(yscrollcommand=vp_sb.set)
+        vp_profiles: list[dict] = []
+
+        def refresh_profiles():
+            vp_profiles.clear()
+            vp_list.delete(0, tk.END)
+            store = voiceprint.VoiceprintStore()
+            for prof in store.list_profiles():
+                vp_profiles.append(prof)
+                vp_list.insert(
+                    tk.END,
+                    f"{prof['name']} (샘플 {prof['sample_count']}개, {prof['total_sec']:.0f}초)",
+                )
+
+        def delete_selected_profile():
+            sel = vp_list.curselection()
+            if not sel:
+                return
+            idx = int(sel[0])
+            if 0 <= idx < len(vp_profiles):
+                name = vp_profiles[idx]["name"]
+                store = voiceprint.VoiceprintStore()
+                if store.delete_profile(name):
+                    store.save()
+                    refresh_profiles()
+                    self.status.set(f"음성 지문 프로필을 삭제했습니다: {name}")
+
+        ttk.Button(vp_f, text="선택 삭제", command=delete_selected_profile).pack(side="left", padx=6, pady=6, anchor="n")
+
+        def render_speakers():
+            for child in rows_frame.winfo_children():
+                child.destroy()
+            entries.clear()
+            folder = cur_folder[0]
+            if not folder or not (folder / output.RESULT_JSON).is_file():
+                ttk.Label(rows_frame, text="처리결과.json 이 있는 회의 폴더를 선택하면 화자 목록이 표시됩니다.",
+                          foreground="#555").pack(anchor="w")
+                return
+            try:
+                utts, _, names = output.load_result_json(folder)
+            except Exception as e:
+                ttk.Label(rows_frame, text=f"처리결과.json 읽기 실패: {e}", foreground="#b71c1c").pack(anchor="w")
+                return
+            spks = merge.speakers_in(utts)
+            if not spks:
+                ttk.Label(rows_frame, text="지정할 상대방 화자가 없습니다.", foreground="#555").pack(anchor="w")
+                return
+            for r_idx, spk_key in enumerate(spks):
+                ttk.Label(rows_frame, text=output.display_name(spk_key)).grid(row=r_idx, column=0, sticky="w", padx=4, pady=2)
+                var = tk.StringVar(value=names.get(spk_key, ""))
+                entries[spk_key] = var
+                ttk.Entry(rows_frame, textvariable=var, width=24).grid(row=r_idx, column=1, sticky="we", padx=4, pady=2)
+            rows_frame.columnconfigure(1, weight=1)
+
+        def pick_folder():
+            d = filedialog.askdirectory(title="화자 이름을 지정할 회의 폴더", initialdir=str(self.out_dir), parent=win)
+            if not d:
+                return
+            f_path = Path(d)
+            if not (f_path / output.RESULT_JSON).is_file():
+                messagebox.showwarning("화자 이름 지정", f"선택한 폴더에 {output.RESULT_JSON} 파일이 없습니다.", parent=win)
+                return
+            cur_folder[0] = f_path
+            folder_var.set(str(f_path))
+            render_speakers()
+
+        def apply_all():
+            folder = cur_folder[0]
+            if not folder or not entries:
+                return
+            enrolled_total = 0
+            updated = 0
+            try:
+                for spk_key, var in entries.items():
+                    val = var.get().strip()
+                    if val:
+                        res = pipeline.enroll_speaker_from_result(folder, spk_key, val)
+                        enrolled_total += int(res.get("accepted", 0))
+                        updated += 1
+                    else:
+                        output.apply_names(folder, {spk_key: ""})
+            except Exception as e:
+                messagebox.showerror("화자 이름 지정", f"적용 중 오류가 났습니다.\n{e}", parent=win)
+                return
+            refresh_profiles()
+            msg = f"화자 {updated}명의 이름을 결과 파일에 반영했습니다"
+            if enrolled_total > 0:
+                msg += f" (음성 지문 샘플 {enrolled_total}개 학습)"
+            self.status.set(msg + ".")
+            messagebox.showinfo("화자 이름 지정", msg + ".", parent=win)
+
+        ttk.Button(hdr, text="폴더 고르기…", command=pick_folder).pack(side="right")
+        ttk.Button(top_f, text="적용 및 음성 지문 반영", command=apply_all).pack(anchor="e", padx=6, pady=(0, 6))
+
+        render_speakers()
+        refresh_profiles()
 
     def on_close(self):
         if self.recorder and self.recorder.running:
