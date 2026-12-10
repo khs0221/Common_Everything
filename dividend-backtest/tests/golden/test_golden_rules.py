@@ -302,3 +302,9 @@ def test_rebalance_plan_caps_and_layer_routing(nb04_ns):
     _, meta2 = fn(hdf, hmeta, whole_a_over, top_pool, pf)
     assert meta2["kr_allocated"] == 0.0
     assert meta2["c_redirected"] == 10_000_000
+
+    # Case 3 (Approved Option A): A=45% (within 55%), C=20% (<25% floor) -> full redirect to C-layer
+    whole_c_low = {"has_whole": True, "tot_val": 100_000_000, "b_vals": {"A": 45_000_000, "B": 35_000_000, "C": 20_000_000}, "ai_val": 0.0}
+    _, meta3 = fn(hdf, hmeta, whole_c_low, top_pool, pf)
+    assert meta3["kr_allocated"] == 0.0
+    assert meta3["c_redirected"] == 10_000_000

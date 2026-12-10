@@ -1020,6 +1020,10 @@ def _resolve_screener_source(source_path: Path) -> Path:
     if not source_path.is_dir():
         raise FileNotFoundError(f"스크리닝 결과 경로를 찾을 수 없습니다: {source_path}")
 
+    report_dir_latest = source_path / "01_리포트_HTML" / "screener_mobile_latest.html"
+    if report_dir_latest.is_file():
+        return report_dir_latest
+
     mobile_latest = source_path / "screener_mobile_latest.html"
     if mobile_latest.is_file():
         return mobile_latest
@@ -1050,7 +1054,7 @@ def _format_sector_label(raw_sector: str, is_fin: bool) -> str:
 def _select_from_screener_html(html_path: Path, fin_count: int, nonfin_count: int) -> list[dict[str, str]]:
     """screener_mobile_latest.html의 DATA.candidates(공식 alphaRank)에서 금융/비금융 상위 종목을 추출한다."""
     text = html_path.read_text(encoding="utf-8")
-    match = re.search(r"const\s+DATA\s*=\s*(\{.*?\});\s*\n", text, re.S)
+    match = re.search(r"const\s+DATA\s*=\s*\(?(\{.*?\})\)?;\s*\n", text, re.S)
     if not match:
         raise ValueError(f"HTML에서 스크리너 DATA JSON을 찾지 못했습니다: {html_path}")
 
