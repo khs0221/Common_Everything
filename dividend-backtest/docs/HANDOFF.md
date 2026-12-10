@@ -57,13 +57,24 @@
 
 ---
 
-## 3. 자동 파이프라인 연결 (`04 → 21 → 22 → 05`)
+## 3. 3단 표준 Drive 경로 & 자동 파이프라인 연결 (`04 → 21 → 22 → 05`)
 
-* 모든 최신 실행 산출물은 공통 기준 디렉터리(`dividend_lab_outputs/`) 아래 단계별로 자동 연결됩니다(기존 레거시 폴더 폴백 호환):
-  1. `04번` → `dividend_lab_outputs/screener/screener_candidates_latest.csv`
-  2. `21번` → `04번` CSV 자동 입력 → `dividend_lab_outputs/even_if_not/` (`quad`, `cycle_mismatch` 포함)
-  3. `22번` → `21번`(또는 `04번`) CSV 자동 입력 → `dividend_lab_outputs/promise_vs_action/` (`grade`, `subsidiary_dilution_cnt` 포함)
-  4. `05번` → `04번` 후보 CSV 자동 입력 → `dividend_lab_outputs/qualitative/qualitative_summary_latest.csv` → 다음 회차 `04번`에 자동 피드백
+* 모든 `01~22번` 노트북은 상단에 공통 3단 경로 상수를 통일 적용합니다:
+  * `PROJECT_ROOT = "/content/drive/MyDrive/00_배당성장주_프로젝트"`
+  * `REPORT_DIR = f"{PROJECT_ROOT}/01_리포트_HTML"` *(최신 `*_latest.html` 자동 동기화 · 모바일 뷰어 단일 조회)*
+  * `DATA_ROOT = f"{PROJECT_ROOT}/03_데이터_및_캐시"` *(`dividend_lab_outputs/` + 개별 `dividend_*` 14종 + `my_kr_portfolio.yaml`)*
+* 파이프라인 단계별 입출력 경로 (`DATA_ROOT/dividend_lab_outputs/` 기준):
+  1. `04번` → `DATA_ROOT/dividend_lab_outputs/screener/screener_candidates_latest.csv`
+  2. `21번` → `04번` CSV 자동 입력 → `DATA_ROOT/dividend_lab_outputs/even_if_not/` (`quad`, `cycle_mismatch` 포함)
+  3. `22번` → `21번`(또는 `04번`) CSV 자동 입력 → `DATA_ROOT/dividend_lab_outputs/promise_vs_action/` (`grade`, `subsidiary_dilution_cnt` 포함)
+  4. `05번` → `04번` 후보 CSV 자동 입력 → `DATA_ROOT/dividend_lab_outputs/qualitative/qualitative_summary_latest.csv` → 다음 회차 `04번`에 자동 피드백
+
+### 표준 프로젝트 폴더 템플릿 (타 프로젝트 재사용 규칙)
+* **최상위:** `MyDrive/00_프로젝트명/` — 핵심 실행 입구·가이드·뷰어·최신 `HANDOFF` 배치
+* **1단 (`01_리포트/`):** 모든 최신 HTML/PDF 리포트 단일 집중 폴더 (뷰어·앱 자동 조회용)
+* **2단 (`02_노트북/` 또는 `02_작업/`):** 보조·확장 노트북 및 하위 검증(`전략검증_백테스트/` 등)
+* **3단 (`03_데이터/`):** 캐시·파이프라인 산출물·설정 파일 일괄 격리 (`PROJECT_ROOT / REPORT_DIR / DATA_ROOT` 상수 통일)
+* **넘버링 확장:** 후속 프로젝트는 `01_`, `02_`… 순번으로 동일 3단 구조 복제 적용
 
 ---
 
