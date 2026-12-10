@@ -1,11 +1,12 @@
 """발언자 구분(스피커 트랙) 및 화자 임베딩 추출: sherpa-onnx 오프라인 화자 분리.
 
 - 구간 나누기: pyannote segmentation-3.0 (int8 ONNX)
-- 목소리 특징: 3D-Speaker ERes2Net (다국어/아시아권 음성 대응)
-- 과분할 방지 기본값(임계값 0.85, 최소 발화 1.2초, 최대 자동 화자 15명)과 후처리 병합 제공
+- 목소리 특징: 3D-Speaker CAM++ (화자 임베딩 추출)
+- 과분할 방지 기본값(임계값 0.68, 최소 발화 1.2초, 최대 자동 화자 15명)과 후처리 병합 제공
 """
 from __future__ import annotations
 
+import gc
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +18,7 @@ from . import models, sysinfo
 from .audio_io import TARGET_SR, read_all, read_segment, wav_info
 from .paths import native_path
 
-DEFAULT_THRESHOLD = 0.85
+DEFAULT_THRESHOLD = 0.68
 MAX_AUTO_SPEAKERS = 15
 MIN_DURATION_ON = 1.2
 MIN_DURATION_OFF = 0.5
@@ -33,7 +34,7 @@ MIN_CENTROID_SEG_S = 1.5  # 화자 대표 벡터 계산에 쓸 최소 발화 길
 SHORT_TURN_MAX_GAP_S = 3.0
 
 _DEFAULT_SEGMENTATION = "pyannote-segmentation-3-0-int8.onnx"
-_DEFAULT_EMBEDDING = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+_DEFAULT_EMBEDDING = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
 
 
 @dataclass
@@ -202,6 +203,18 @@ def _remap_speaker(speaker_map: dict[int, int], src: int, dst: int) -> None:
             speaker_map[orig] = dst
 
 
+def _resolve_absorbed_target(spk: int, targets: dict[int, int], remaining: set[int]) -> int:
+    cur = spk
+    visited = {cur}
+    while cur not in remaining and cur in targets:
+        nxt = targets[cur]
+        if nxt in visited:
+            break
+        visited.add(nxt)
+        cur = nxt
+    return cur
+
+
 def postprocess_turns(
     turns: list[Turn],
     centroids: dict[int, np.ndarray] | None = None,
@@ -269,10 +282,16 @@ def postprocess_turns(
     remaining_after_step1 = {t.speaker for t in work}
     for spk, target in absorbed_targets.items():
         if spk not in remaining_after_step1:
-            _remap_speaker(speaker_map, spk, target)
-            _merge_centroids(
-                work_centroids, spk, target, durations.get(spk, 0.0), durations.get(target, 0.0)
-            )
+            final_target = _resolve_absorbed_target(target, absorbed_targets, remaining_after_step1)
+            if final_target != spk:
+                _remap_speaker(speaker_map, spk, final_target)
+                _merge_centroids(
+                    work_centroids,
+                    spk,
+                    final_target,
+                    durations.get(spk, 0.0),
+                    durations.get(final_target, 0.0),
+                )
 
     # Step 2: 소수 유령 화자 정리
     durations, counts, total_dur = _speaker_stats(work)
@@ -371,6 +390,17 @@ def postprocess_turns(
     return cleaned, old_to_new
 
 
+def _merge_speech_spans(speech: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """겹치거나 맞닿은 말소리 구간을 병합합니다."""
+    merged: list[tuple[float, float]] = []
+    for a, b in sorted((float(s), float(e)) for s, e in speech if e > s):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
 def _pack_speech(wav16k: Path, speech: list[tuple[float, float]]):
     """말소리 구간만 이어 붙인 오디오와 [(packed_start, packed_end, orig_start)] 매핑을 반환합니다."""
     parts: list[np.ndarray] = []
@@ -378,9 +408,7 @@ def _pack_speech(wav16k: Path, speech: list[tuple[float, float]]):
     gap = np.zeros(int(round(PACK_GAP_S * TARGET_SR)), dtype=np.float32)
     pos = 0.0
     prev_end: float | None = None
-    for a, b in sorted(speech):
-        if b <= a:
-            continue
+    for a, b in _merge_speech_spans(speech):
         seg = read_segment(wav16k, a, b)
         if seg.size == 0:
             continue
@@ -441,6 +469,7 @@ def diarize_file(
 
     mapping = None
     if speech:
+        speech = _merge_speech_spans(speech)
         _, _, total_frames = wav_info(wav16k)
         total_dur = total_frames / TARGET_SR if total_frames else 0.0
         speech_dur = sum(max(0.0, b - a) for a, b in speech)
@@ -460,7 +489,8 @@ def diarize_file(
         return 1 if (cancel and cancel()) else 0
 
     result = sd.process(audio, callback=cb).sort_by_start_time()
-    del audio
+    del audio, sd
+    gc.collect()
     if cancel and cancel():
         raise InterruptedError
 
@@ -470,19 +500,28 @@ def diarize_file(
     if not raw_turns:
         return [], {}
 
-    # 1.5초 이상 구간에서 화자별 임베딩 추출
+    # 1.5초 이상 구간에서 화자별 임베딩 추출 (없으면 0.8초 이상 구간으로 폴백)
     embedder = make_embedder()
     raw_vecs: dict[int, list[tuple[np.ndarray, float]]] = defaultdict(list)
+    short_vecs: dict[int, list[tuple[np.ndarray, float]]] = defaultdict(list)
     for t in raw_turns:
         if cancel and cancel():
             raise InterruptedError
         dur = t.end - t.start
-        if dur < MIN_CENTROID_SEG_S:
+        if dur < MIN_EMBED_AUDIO_S:
             continue
         seg = read_segment(wav16k, t.start, t.end)
         emb = extract_embedding(embedder, seg)
-        if emb is not None:
+        if emb is None:
+            continue
+        if dur >= MIN_CENTROID_SEG_S:
             raw_vecs[t.speaker].append((emb, dur))
+        else:
+            short_vecs[t.speaker].append((emb, dur))
+
+    for spk, vecs in short_vecs.items():
+        if spk not in raw_vecs:
+            raw_vecs[spk] = vecs
 
     raw_centroids: dict[int, np.ndarray] = {}
     for spk, vecs in raw_vecs.items():

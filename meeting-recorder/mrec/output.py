@@ -61,7 +61,9 @@ def fmt_time(seconds: float) -> str:
 def display_name(key: str, names: dict[str, str] | None = None) -> str:
     names = names or {}
     if names.get(key):
-        return names[key].strip()
+        cleaned = clean_name(names[key])
+        if cleaned:
+            return cleaned
     if key == ME:
         return "나"
     if key == OTHER:
@@ -69,7 +71,8 @@ def display_name(key: str, names: dict[str, str] | None = None) -> str:
     if key == UNKNOWN:
         return "참석자(구분 못 함)"
     if key.startswith(TEAMS_PREFIX):
-        return key[len(TEAMS_PREFIX):]
+        raw_t = key[len(TEAMS_PREFIX):]
+        return clean_name(raw_t) or raw_t
     if key.startswith("spk") and key[3:].isdigit():
         return f"참석자 {int(key[3:])}"
     return key
@@ -191,6 +194,31 @@ def render_guide_md(glossary_terms: list[str] | None, low_conf: bool = False) ->
     return "\n".join(lines) + "\n"
 
 
+def _speaker_summary_lines(utts: list[Utterance], names: dict[str, str]) -> list[str]:
+    """Copilot용.txt 상단에 넣을 화자별 발화 시간·횟수·첫 발화 시각 요약표."""
+    if not utts:
+        return []
+    stats: dict[str, dict] = {}
+    for u in utts:
+        lbl = display_name(u.speaker, names)
+        dur = max(0.0, float(u.end) - float(u.start))
+        if lbl not in stats:
+            stats[lbl] = {"dur": dur, "count": 1, "first": float(u.start)}
+        else:
+            stats[lbl]["dur"] += dur
+            stats[lbl]["count"] += 1
+            if float(u.start) < stats[lbl]["first"]:
+                stats[lbl]["first"] = float(u.start)
+    lines = [
+        "[화자 발화 요약표]",
+        "| 화자 | 총 발화 시간 | 발화 수 | 첫 발화 시각 |",
+        "| --- | --- | --- | --- |",
+    ]
+    for lbl, st in stats.items():
+        lines.append(f"| {lbl} | {fmt_time(st['dur'])} | {st['count']}회 | {fmt_time(st['first'])} |")
+    return lines
+
+
 def render_copilot_txt(utts: list[Utterance], meta: dict, names: dict[str, str],
                        glossary_terms: list[str] | None = None, marked: bool = False) -> str:
     """Copilot용.txt: 채팅 붙여넣기용(지시문 + 용어 목록 + 대화록). 규칙은 교정지침과 같습니다."""
@@ -213,8 +241,11 @@ def render_copilot_txt(utts: list[Utterance], meta: dict, names: dict[str, str],
     lines += ["", "기록에 없는 내용은 지어내지 말고 '기록에 없음'이라고 적어 주세요."]
     if glossary_terms:
         lines += ["", "=== 용어 목록 시작 ==="] + glossary_terms + ["=== 용어 목록 끝 ==="]
-    lines += ["", "=== 회의 기록 시작 ==="] + _header_lines(utts, meta, names) + [""]
-    lines += transcript_lines(utts, names, marked)
+    lines += ["", "=== 회의 기록 시작 ==="] + _header_lines(utts, meta, names)
+    summary_lines = _speaker_summary_lines(utts, names)
+    if summary_lines:
+        lines += [""] + summary_lines
+    lines += [""] + transcript_lines(utts, names, marked)
     lines.append("=== 회의 기록 끝 ===")
     return "\n".join(lines) + "\n"
 

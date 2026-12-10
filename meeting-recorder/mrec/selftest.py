@@ -280,7 +280,8 @@ def run(out_path: str | None = None) -> int:
             folder.mkdir()
             shutil.copy(sdir / "sample_mic.flac", folder / "mic.flac")
             shutil.copy(sdir / "sample_loop.flac", folder / "loop.flac")
-            job = pipeline.Job(folder, folder / "mic.flac", folder / "loop.flac", language=None)
+            job = pipeline.Job(folder, folder / "mic.flac", folder / "loop.flac", language=None,
+                               enable_diarize=False, data_dir=tmp / "data")
             t = time.monotonic()
             res = pipeline.run(job)
             report["timings"] = {k: round(v, 2) for k, v in res.timings.items()}
@@ -320,7 +321,7 @@ def run(out_path: str | None = None) -> int:
             mix.mkdir()
             shutil.copy(sdir / "sample_mixed_lang.flac", mix / "mix.flac")
             t = time.monotonic()
-            pipeline.run(pipeline.Job(mix, mix / "mix.flac", None, language=None))
+            pipeline.run(pipeline.Job(mix, mix / "mix.flac", None, language=None, data_dir=tmp / "data"))
             report["mixed_lang_seconds"] = round(time.monotonic() - t, 1)
             mtruth = json.loads((sdir / "sample_mixed_lang_truth.json").read_text(encoding="utf-8"))
             mutts = output.load_result_json(mix)[0]

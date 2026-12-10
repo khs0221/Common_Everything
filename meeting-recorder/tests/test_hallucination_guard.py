@@ -196,7 +196,8 @@ def test_pipeline_labels_loop_as_other_and_includes_extra_terms(tmp_path, monkey
             return [transcribe.Segment(0.0, 1.5, "Hello", "en", [transcribe.Word(0.0, 1.5, " Hello", 0.9)])]
 
     monkeypatch.setattr(transcribe, "Transcriber", FakeTr)
-    res = pipeline.run(pipeline.Job(folder, None, wav, language="en", extra_terms=["ProjAlpha"]))
+    res = pipeline.run(pipeline.Job(folder, None, wav, language="en", extra_terms=["ProjAlpha"],
+                                enable_diarize=False, data_dir=tmp_path / "data"))
     assert res.speakers == ["other"]
     txt = (folder / "Copilot용.txt").read_text(encoding="utf-8-sig")
     assert "ProjAlpha" in txt and "상대방: Hello" in txt

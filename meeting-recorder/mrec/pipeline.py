@@ -69,11 +69,18 @@ class JobResult:
     timings: dict
     audio_seconds: float
     dropped_text: int = 0  # 소리가 거의 없는 창이라 뺀 글 수(화면 요약용)
+    speaker_mode: str = ""
 
 
 def done_summary(res: JobResult) -> str:
     """처리 결과 요약(화면). 소리가 거의 없는 창에서 뺀 글이 있으면 건수를 함께 보입니다(감사 R6 G2)."""
-    text = f"끝났습니다. 발언 {res.utterances}개를 기록했습니다."
+    mode_label = output.SPEAKER_MODE_NAMES.get(res.speaker_mode, res.speaker_mode) if res.speaker_mode else ""
+    if mode_label and mode_label != res.speaker_mode:
+        text = f"끝났습니다. 발언 {res.utterances}개를 기록했습니다 ({mode_label}, {res.speaker_mode})."
+    elif res.speaker_mode:
+        text = f"끝났습니다. 발언 {res.utterances}개를 기록했습니다 ({res.speaker_mode})."
+    else:
+        text = f"끝났습니다. 발언 {res.utterances}개를 기록했습니다."
     if res.dropped_text:
         text += f" 말소리 없는 구간의 글 {res.dropped_text}건 제외."
     return text
@@ -107,6 +114,8 @@ def job_for_folder(folder: Path, language: str | None = None) -> Job:
             meta = {"started_at": d.get("started_at"), "seconds": d.get("seconds")}
             if d.get("started_epoch_s") is not None:
                 meta["started_epoch_s"] = d.get("started_epoch_s")
+            if d.get("paused_seconds") is not None:
+                meta["paused_seconds"] = d.get("paused_seconds")
         except ValueError:
             pass
     return Job(folder, mic if mic.is_file() else None, loop if loop.is_file() else None,
@@ -155,6 +164,28 @@ def _resolve_started_epoch_s(job: Job, audio_seconds: float) -> float | None:
     return None
 
 
+def _resolve_paused_seconds(job: Job) -> float:
+    raw = job.meta.get("paused_seconds")
+    if isinstance(raw, (int, float)) and raw > 0:
+        return float(raw)
+    info = job.folder / INFO_FILE
+    if info.is_file():
+        try:
+            d = json.loads(info.read_text(encoding="utf-8"))
+            val = d.get("paused_seconds")
+            if isinstance(val, (int, float)) and val > 0:
+                return float(val)
+        except (OSError, ValueError):
+            pass
+    return 0.0
+
+
+def _is_non_enrollable_speaker(speaker_key: str, name: str) -> bool:
+    if speaker_key in (merge.OTHER, merge.UNKNOWN):
+        return True
+    return name.strip().casefold() in {"other", "unknown"}
+
+
 def _clean_attendees(attendees: list[str] | None) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
@@ -166,6 +197,100 @@ def _clean_attendees(attendees: list[str] | None) -> list[str]:
             seen.add(name)
             out.append(name)
     return out
+
+
+def enroll_speakers_from_result(
+    folder: Path,
+    name_map: dict[str, str],
+    data_dir: Path | None = None,
+) -> dict[str, dict]:
+    """처리된 회의 폴더의 여러 화자 키에 실명을 일괄 지정하고 성문 저장소에 한 번에 반영합니다."""
+    from . import diarize, voiceprint
+
+    folder = Path(folder)
+    cleaned_map: dict[str, str] = {}
+    for speaker_key, real_name in name_map.items():
+        cleaned = output.clean_name(real_name or "")
+        if not cleaned:
+            raise ValueError(f"화자 이름이 비어 있습니다: {speaker_key}")
+        cleaned_map[speaker_key] = cleaned
+
+    if not cleaned_map:
+        return {}
+
+    output.apply_names(folder, cleaned_map)
+    utts, _, _ = output.load_result_json(folder)
+
+    results: dict[str, dict] = {}
+    pending: list[tuple[str, str, list[tuple[float, float]]]] = []
+    for speaker_key, cleaned in cleaned_map.items():
+        if _is_non_enrollable_speaker(speaker_key, cleaned):
+            results[speaker_key] = {
+                "speaker_key": speaker_key,
+                "name": cleaned,
+                "spans": 0,
+                "accepted": 0,
+                "rejected": 0,
+                "total_samples": 0,
+                "skipped": True,
+            }
+            continue
+        other_loop = [u for u in utts if u.speaker != speaker_key and u.speaker != merge.ME]
+        spans: list[tuple[float, float]] = []
+        for u in utts:
+            if u.speaker != speaker_key:
+                continue
+            if (u.end - u.start) < voiceprint.MIN_ENROLL_SEC:
+                continue
+            overlaps_other = any(min(u.end, o.end) > max(u.start, o.start) for o in other_loop)
+            if not overlaps_other:
+                spans.append((float(u.start), float(u.end)))
+        if not spans:
+            results[speaker_key] = {
+                "speaker_key": speaker_key,
+                "name": cleaned,
+                "spans": 0,
+                "accepted": 0,
+                "rejected": 0,
+                "total_samples": 0,
+            }
+        else:
+            pending.append((speaker_key, cleaned, spans))
+
+    loop_wav = folder / LOOP_FILE
+    if not pending or not loop_wav.is_file() or not models.path(models.EMBEDDING).is_file():
+        for speaker_key, cleaned, spans in pending:
+            results[speaker_key] = {
+                "speaker_key": speaker_key,
+                "name": cleaned,
+                "spans": len(spans),
+                "accepted": 0,
+                "rejected": 0,
+                "total_samples": 0,
+            }
+        return results
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="mrec_enroll_"))
+    try:
+        wav16 = prepare_16k_mono(loop_wav, tmp_dir / "loop16k.wav")
+        store = voiceprint.VoiceprintStore(data_dir=data_dir)
+        embedder = diarize.make_embedder()
+        any_enrolled = False
+        for speaker_key, cleaned, spans in pending:
+            res = voiceprint.extract_and_enroll_from_wav(store, wav16, cleaned, spans, embedder=embedder)
+            if res.get("accepted", 0) > 0:
+                any_enrolled = True
+            results[speaker_key] = {
+                "speaker_key": speaker_key,
+                "name": cleaned,
+                "spans": len(spans),
+                **res,
+            }
+        if any_enrolled:
+            store.save()
+        return results
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def enroll_speaker_from_result(
@@ -180,53 +305,8 @@ def enroll_speaker_from_result(
     2. 스피커_상대방.wav 에서 해당 화자의 단독 발화(>= MIN_ENROLL_SEC, 타 상대방과 겹치지 않음)를
        추출해 VoiceprintStore 에 등록·저장합니다.
     """
-    from . import voiceprint
-
-    folder = Path(folder)
-    cleaned = output.clean_name(real_name)
-    if not cleaned:
-        raise ValueError("화자 이름이 비어 있습니다")
-
-    output.apply_names(folder, {speaker_key: cleaned})
-    utts, _, _ = output.load_result_json(folder)
-
-    other_loop = [u for u in utts if u.speaker != speaker_key and u.speaker != merge.ME]
-    spans: list[tuple[float, float]] = []
-    for u in utts:
-        if u.speaker != speaker_key:
-            continue
-        if (u.end - u.start) < voiceprint.MIN_ENROLL_SEC:
-            continue
-        overlaps_other = any(min(u.end, o.end) > max(u.start, o.start) for o in other_loop)
-        if not overlaps_other:
-            spans.append((float(u.start), float(u.end)))
-
-    loop_wav = folder / LOOP_FILE
-    if not spans or not loop_wav.is_file() or not models.path(models.EMBEDDING).is_file():
-        return {
-            "speaker_key": speaker_key,
-            "name": cleaned,
-            "spans": len(spans),
-            "accepted": 0,
-            "rejected": 0,
-            "total_samples": 0,
-        }
-
-    tmp_dir = Path(tempfile.mkdtemp(prefix="mrec_enroll_"))
-    try:
-        wav16 = prepare_16k_mono(loop_wav, tmp_dir / "loop16k.wav")
-        store = voiceprint.VoiceprintStore(data_dir=data_dir)
-        res = voiceprint.extract_and_enroll_from_wav(store, wav16, cleaned, spans)
-        if res.get("accepted", 0) > 0:
-            store.save()
-        return {
-            "speaker_key": speaker_key,
-            "name": cleaned,
-            "spans": len(spans),
-            **res,
-        }
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+    res = enroll_speakers_from_result(folder, {speaker_key: real_name}, data_dir=data_dir)
+    return res[speaker_key]
 
 
 def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool] | None = None) -> JobResult:
@@ -392,9 +472,12 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
             except (ValueError, KeyError, OSError):
                 pass
 
+        paused_seconds = _resolve_paused_seconds(job)
         if loop_out and loop16 is not None:
-            # Stage 1 (C): 웹 Teams 발화자 로그 매칭
-            if job.enable_teams_log and started_epoch_s is not None and audio_seconds > 0:
+            # Stage 1 (C): 웹 Teams 발화자 로그 매칭 (일시정지 구간이 있으면 wall-clock ts_ms 와 어긋나므로 생략)
+            if paused_seconds > 0 and job.enable_teams_log:
+                log.info("일시정지(%.1f초)가 있어 웹 Teams 로그 매칭 및 자동 성문 학습을 건너뜁니다.", paused_seconds)
+            if job.enable_teams_log and paused_seconds <= 0 and started_epoch_s is not None and audio_seconds > 0:
                 try:
                     from . import teams_log
 
@@ -429,7 +512,7 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                     max_spk = (
                         int(job.num_speakers)
                         if job.num_speakers is not None
-                        else (max(len(attendees) - 1, 2) if attendees else diarize.MAX_AUTO_SPEAKERS)
+                        else (max(len(attendees), 2) if attendees else diarize.MAX_AUTO_SPEAKERS)
                     )
                     turns, speaker_centroids = diarize.diarize_file(
                         loop16,
@@ -452,10 +535,12 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                     from . import diarize, voiceprint
 
                     store = voiceprint.VoiceprintStore(data_dir=job.data_dir)
-                    if clean_solo_spans and models.path(models.EMBEDDING).is_file():
+                    if clean_solo_spans and paused_seconds <= 0 and models.path(models.EMBEDDING).is_file():
                         embedder = diarize.make_embedder()
                         any_enrolled = False
                         for spk_name, spans in clean_solo_spans.items():
+                            if _is_non_enrollable_speaker("", spk_name):
+                                continue
                             res_e = voiceprint.extract_and_enroll_from_wav(
                                 store, loop16, spk_name, spans, embedder=embedder
                             )
@@ -543,7 +628,15 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
         # 기술 정보만 기록(회의 내용 없음)
         log.info("처리 완료: 길이 %.0f초, 발언 %d개, 화자모드 %s, 소요 %.0f초",
                  audio_seconds, len(utts), speaker_mode, timings["total"])
-        return JobResult(outs, len(utts), merge.speakers_in(utts), timings, audio_seconds, n_dropped)
+        return JobResult(
+            outs,
+            len(utts),
+            merge.speakers_in(utts),
+            timings,
+            audio_seconds,
+            n_dropped,
+            speaker_mode=speaker_mode,
+        )
     finally:
         for p in work.glob("*"):
             try:
