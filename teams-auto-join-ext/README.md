@@ -8,6 +8,15 @@ Python이나 별도 브라우저 프로세스 없이, **지금 사용 중인 Chr
 - **회의 ID + 비밀번호(암호) 기본 지원** *(회의 링크 URL 방식도 탭 전환으로 지원)*
 - **마이크/카메라 OFF 자동 확인 후 참가** + 종료 시간 자동 퇴장 + 반복 회의 지원
 - **`Win + L` 화면 잠금 지원**: 예약이 등록되어 있으면 Chrome 공식 `chrome.power` API로 시스템 절전 자동 방지
+- **웹 Teams 활성 화자 타임스탬프 자동 기록**: 회의 중 현재 발언 중인 참가자 변경 이력을 로컬 JSONL 파일로 기록
+
+## 웹 Teams 활성 화자 로깅
+Teams 웹 회의(`teams.cloud.microsoft`, `teams.microsoft.com`, `teams.live.com`)에 참여 중일 때 활성 화자 변화를 감지하여 기존 Native Messaging Host(`native-host/host.ps1`)를 통해 로컬에 기록합니다.
+
+- **출력 경로**: `%LOCALAPPDATA%\MeetingRecorder\teams_speakers.jsonl`
+- **기록 형식**: UTF-8(BOM 없음) JSON Lines — `{"ts_ms": <epoch_ms>, "speakers": ["이름", ...], "meeting_title": "회의 제목"}`
+- **동작 방식**: 통화 화면이 활성화된 동안 400ms 간격으로 화자를 감지하며, 화자 구성이 바뀔 때(모두 발언 종료 시 `speakers: []` 포함) 또는 발언 지속 시 5초 하트비트로 기록합니다.
+- **자동 용량 관리**: 로그 파일이 5MB를 초과하면 최근 20,000줄만 유지하도록 자동 정리합니다. Native Host가 미설치된 환경에서도 기존 자동 입장 기능에 영향을 주지 않습니다.
 
 ## 설치 방법 (30초)
 1. Chrome 주소창에 `chrome://extensions` 입력 후 Enter

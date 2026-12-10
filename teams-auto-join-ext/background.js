@@ -1,6 +1,7 @@
 const TEAMS_APP_URL = "https://teams.cloud.microsoft/";
 const NATIVE_HOST_NAME = "com.teamsautojoin.power";
 const AUTO_JOIN_TTL_MS = 5 * 60 * 1000; // 5 minutes window for auto-join flow
+let speakerNativeErrorLogged = false;
 
 function sendNativePowerCommand(payload) {
   return new Promise((resolve) => {
@@ -484,6 +485,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     if (msg.type === "CONTENT_LOG") {
       await addLog(msg.level || "INFO", msg.message);
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === "SPEAKER_EVENT") {
+      try {
+        const res = await sendNativePowerCommand({
+          action: "log_speaker",
+          ts_ms: typeof msg.ts_ms === "number" ? msg.ts_ms : Date.now(),
+          speakers: Array.isArray(msg.speakers) ? msg.speakers : [],
+          meeting_title: typeof msg.meeting_title === "string" ? msg.meeting_title : ""
+        });
+        if (!res.ok) {
+          if (!speakerNativeErrorLogged) {
+            speakerNativeErrorLogged = true;
+            console.warn("[TeamsAutoJoin] Active speaker native logging unavailable:", res.error || "unknown");
+          }
+        } else {
+          speakerNativeErrorLogged = false;
+        }
+      } catch (err) {
+        if (!speakerNativeErrorLogged) {
+          speakerNativeErrorLogged = true;
+          console.warn("[TeamsAutoJoin] Active speaker native logging failed:", err?.message || String(err));
+        }
+      }
       sendResponse({ ok: true });
       return;
     }

@@ -5,13 +5,20 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from .merge import ME, OTHER, UNKNOWN, Utterance, speakers_in
+from .merge import ME, OTHER, TEAMS_PREFIX, UNKNOWN, Utterance, speakers_in
 
 RECORD_MD = "기록.md"
 COPILOT_TXT = "Copilot용.txt"
 RESULT_JSON = "처리결과.json"
 
 LANG_NAMES = {None: "자동(영어/한국어)", "auto": "자동(영어/한국어)", "en": "영어", "ko": "한국어"}
+SPEAKER_MODE_NAMES = {
+    "teams_web": "웹 팀즈 실시간 매칭",
+    "hybrid": "웹 팀즈 + 오디오 화자 분리",
+    "diarize+voiceprint": "오디오 화자 분리 + 음성 지문",
+    "diarize": "오디오 화자 분리",
+    "2track": "2트랙 (나/상대방)",
+}
 
 TRANSCRIPT_TXT = "대화록.txt"
 GUIDE_MD = "교정지침.md"
@@ -61,6 +68,8 @@ def display_name(key: str, names: dict[str, str] | None = None) -> str:
         return "상대방"
     if key == UNKNOWN:
         return "참석자(구분 못 함)"
+    if key.startswith(TEAMS_PREFIX):
+        return key[len(TEAMS_PREFIX):]
     if key.startswith("spk") and key[3:].isdigit():
         return f"참석자 {int(key[3:])}"
     return key
@@ -91,7 +100,24 @@ def load_result_json(folder: Path) -> tuple[list[Utterance], dict, dict[str, str
 
 def _participants_line(utts: list[Utterance], names: dict[str, str]) -> str:
     keys = ([ME] if any(u.speaker == ME for u in utts) else []) + speakers_in(utts)
-    return ", ".join(display_name(k, names) for k in keys) or "(발언 없음)"
+    seen: set[str] = set()
+    labels: list[str] = []
+    for k in keys:
+        lbl = display_name(k, names)
+        if lbl not in seen:
+            seen.add(lbl)
+            labels.append(lbl)
+    return ", ".join(labels) or "(발언 없음)"
+
+
+def _unnamed_speakers(utts: list[Utterance], names: dict[str, str]) -> list[str]:
+    out: list[str] = []
+    for k in speakers_in(utts):
+        if names.get(k):
+            continue
+        if k == OTHER or k == UNKNOWN or (k.startswith("spk") and k[3:].isdigit()):
+            out.append(display_name(k, names))
+    return out
 
 
 def render_record_md(utts: list[Utterance], meta: dict, names: dict[str, str]) -> str:
@@ -101,6 +127,9 @@ def render_record_md(utts: list[Utterance], meta: dict, names: dict[str, str]) -
     if meta.get("seconds") is not None:
         lines.append(f"- 길이: {fmt_time(meta['seconds'])}")
     lines.append(f"- 언어 설정: {LANG_NAMES.get(meta.get('language'), meta.get('language'))}")
+    if meta.get("speaker_mode"):
+        sm = meta["speaker_mode"]
+        lines.append(f"- 화자 구분 방식: {SPEAKER_MODE_NAMES.get(sm, sm)}")
     lines.append(f"- 발언자: {_participants_line(utts, names)}")
     lines.append("- 자동 변환 결과입니다. 단어가 틀릴 수 있습니다(나=마이크, 상대방=스피커).")
     lines.append("")
@@ -130,6 +159,9 @@ def _header_lines(utts: list[Utterance], meta: dict, names: dict[str, str]) -> l
     if meta.get("seconds") is not None:
         lines.append(f"회의 길이: {fmt_time(meta['seconds'])}")
     lines.append(f"언어 설정: {LANG_NAMES.get(meta.get('language'), meta.get('language'))}")
+    if meta.get("speaker_mode"):
+        sm = meta["speaker_mode"]
+        lines.append(f"화자 구분 방식: {SPEAKER_MODE_NAMES.get(sm, sm)}")
     lines.append(f"발언자: {_participants_line(utts, names)}")
     return lines
 
@@ -164,6 +196,15 @@ def render_copilot_txt(utts: list[Utterance], meta: dict, names: dict[str, str],
     """Copilot용.txt: 채팅 붙여넣기용(지시문 + 용어 목록 + 대화록). 규칙은 교정지침과 같습니다."""
     lines = ["아래는 회의 녹음을 프로그램이 자동으로 글로 옮긴 대화록입니다. 다음 규칙으로 먼저 대화록을 바로잡아 주세요.", ""]
     lines += _rules_block(marked)
+    attendees = [a.strip() for a in (meta.get("attendees") or []) if isinstance(a, str) and a.strip()]
+    unnamed = _unnamed_speakers(utts, names)
+    if attendees and unnamed:
+        lines += [
+            "",
+            f"추가 요청(화자 이름 추정) — 이번 회의 참석자: {', '.join(attendees)}",
+            f"대화록에 이름이 없는 발언자({', '.join(unnamed)})는 대화 내용과 호칭 문맥을 근거로 "
+            "위 참석자 명단에서 추정해 이름을 함께 표기하거나 바꿔 주세요(근거가 약하면 원래 표시를 유지).",
+        ]
     lines += ["", "그다음 다음을 출력해 주세요.",
               "A. 교정된 대화록 (시각·발언자 형식은 그대로)",
               "B. 변경 목록 (시각, 원래 표기, 바꾼 표기, 이유)",

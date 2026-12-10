@@ -1,18 +1,23 @@
 """녹음 파일 → 기록.md / Copilot용.txt 처리 순서.
 
-마이크(나)와 스피커(상대방) 두 트랙을 각각 말소리 구간 단위로 글로 옮긴 뒤 시각순으로 합칩니다.
+마이크(나)와 스피커(상대방) 두 트랙을 각각 말소리 구간 단위로 글로 옮긴 뒤,
+웹 Teams 로그(C) → 오디오 화자 분리(A) → 음성 지문(Voiceprint) → 참석자 힌트(B) 순으로
+상대방 화자를 구분해 시각순으로 합칩니다.
 """
 from __future__ import annotations
 
 import gc
 import json
 import logging
+import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import merge, output
+from . import merge, models, output
 from .audio_io import TARGET_SR, prepare_16k_mono, slice_to_16k_mono, wav_info
 from .recorder import INFO_FILE, LOOP_FILE, MIC_FILE
 
@@ -20,11 +25,13 @@ log = logging.getLogger("mrec")
 
 # 단계별 진행률 비중(합 1.0)
 STEPS = [("준비", 0.02), ("말소리 찾기", 0.05), ("언어 판별", 0.05), ("모델 읽기", 0.02),
-         ("나(마이크) 글로 옮기기", 0.37), ("상대방(스피커) 글로 옮기기", 0.47), ("결과 쓰기", 0.02)]
+         ("나(마이크) 글로 옮기기", 0.34), ("상대방(스피커) 글로 옮기기", 0.42),
+         ("화자 구분", 0.08), ("결과 쓰기", 0.02)]
 LID_MODEL = "small"  # 발언 단위 언어 판별 전용(R6 수정 1회차: base 는 짧은 영어를 한국어로 판별하는 경우가 있어 small 유지)
 # 확신 낮은 단어 (?) 표시: 측정에서 표시 정확도(정밀도) 0.5 이하·틀린 단어 중 표시 비율 0.12~0.32 로 쓸모가
 # 작아 기본으로 끕니다(화면에도 두지 않음). 기능은 남겨 두어 처리결과.json 의 marked 로 다시 쓸 수 있습니다.
 MARK_LOW_CONF_DEFAULT = False
+TEAMS_FULL_COVERAGE = 0.90  # 웹 Teams 로그가 이 비율 이상 덮으면 오디오 화자 분리 생략
 
 ProgressCb = Callable[[str, float], None]  # (단계 이름, 전체 0~1)
 
@@ -46,6 +53,12 @@ class Job:
     extra_terms: list[str] = field(default_factory=list)  # GUI '이번 회의 용어'(인식 힌트·회의별 교정 최상단)
     mic_min_db: float | None = -40.0  # 마이크 최소 음량 컷(dBFS, None=끄기)
     pre_transcribed: object | None = None  # 녹음 중 백그라운드 미리 전사 결과(PreTranscribed)
+    attendees: list[str] = field(default_factory=list)  # B: 선택적 참석자 명단(GUI 입력)
+    num_speakers: int | None = None  # A: 상대방 화자 수 직접 지정(None 이면 자동)
+    enable_diarize: bool = True      # A: 오디오 화자 분리(모델 없으면 자동으로 2트랙 폴백)
+    enable_teams_log: bool = True    # C: 웹 Teams 발화자 로그(JSONL) 자동 매칭
+    enable_voiceprint: bool = True   # Voiceprint: 자동 매칭 및 C 단독 발화 자동 학습
+    data_dir: Path | None = None     # 성문/Teams 로그 저장 폴더(None 이면 기본 위치)
 
 
 @dataclass
@@ -92,6 +105,8 @@ def job_for_folder(folder: Path, language: str | None = None) -> Job:
         try:
             d = json.loads(info.read_text(encoding="utf-8"))
             meta = {"started_at": d.get("started_at"), "seconds": d.get("seconds")}
+            if d.get("started_epoch_s") is not None:
+                meta["started_epoch_s"] = d.get("started_epoch_s")
         except ValueError:
             pass
     return Job(folder, mic if mic.is_file() else None, loop if loop.is_file() else None,
@@ -105,6 +120,113 @@ def _shift_seg(seg, offset: float):
         return seg
     ws = [Word(w.start + offset, w.end + offset, w.text, w.prob) for w in seg.words]
     return Segment(seg.start + offset, seg.end + offset, seg.text, seg.lang, ws)
+
+
+def _resolve_started_epoch_s(job: Job, audio_seconds: float) -> float | None:
+    """녹음 시작 epoch 시각(초)을 meta, started_at, 또는 파일 수정 시각에서 복원합니다."""
+    raw = job.meta.get("started_epoch_s")
+    if isinstance(raw, (int, float)) and raw > 0:
+        return float(raw)
+
+    started_at = job.meta.get("started_at")
+    if isinstance(started_at, str) and started_at.strip():
+        try:
+            return datetime.fromisoformat(started_at.strip()).timestamp()
+        except ValueError:
+            pass
+
+    info = job.folder / INFO_FILE
+    if info.is_file():
+        try:
+            d = json.loads(info.read_text(encoding="utf-8"))
+            if isinstance(d.get("started_epoch_s"), (int, float)) and d["started_epoch_s"] > 0:
+                return float(d["started_epoch_s"])
+            if isinstance(d.get("started_at"), str) and d["started_at"].strip():
+                return datetime.fromisoformat(d["started_at"].strip()).timestamp()
+        except (OSError, ValueError):
+            pass
+
+    ref = job.loop if (job.loop and job.loop.is_file()) else (job.mic if (job.mic and job.mic.is_file()) else None)
+    if ref is not None:
+        try:
+            return max(0.0, ref.stat().st_mtime - max(0.0, audio_seconds))
+        except OSError:
+            pass
+    return None
+
+
+def _clean_attendees(attendees: list[str] | None) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in attendees or []:
+        if not isinstance(raw, str):
+            continue
+        name = output.clean_name(raw)
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
+
+
+def enroll_speaker_from_result(
+    folder: Path,
+    speaker_key: str,
+    real_name: str,
+    data_dir: Path | None = None,
+) -> dict:
+    """처리된 회의 폴더의 화자 키(예: spk1)에 실명을 지정하고 성문 저장소에 반영합니다.
+
+    1. 처리결과.json / 기록.md / 대화록.txt / Copilot용.txt 의 이름을 갱신합니다.
+    2. 스피커_상대방.wav 에서 해당 화자의 단독 발화(>= MIN_ENROLL_SEC, 타 상대방과 겹치지 않음)를
+       추출해 VoiceprintStore 에 등록·저장합니다.
+    """
+    from . import voiceprint
+
+    folder = Path(folder)
+    cleaned = output.clean_name(real_name)
+    if not cleaned:
+        raise ValueError("화자 이름이 비어 있습니다")
+
+    output.apply_names(folder, {speaker_key: cleaned})
+    utts, _, _ = output.load_result_json(folder)
+
+    other_loop = [u for u in utts if u.speaker != speaker_key and u.speaker != merge.ME]
+    spans: list[tuple[float, float]] = []
+    for u in utts:
+        if u.speaker != speaker_key:
+            continue
+        if (u.end - u.start) < voiceprint.MIN_ENROLL_SEC:
+            continue
+        overlaps_other = any(min(u.end, o.end) > max(u.start, o.start) for o in other_loop)
+        if not overlaps_other:
+            spans.append((float(u.start), float(u.end)))
+
+    loop_wav = folder / LOOP_FILE
+    if not spans or not loop_wav.is_file() or not models.path(models.EMBEDDING).is_file():
+        return {
+            "speaker_key": speaker_key,
+            "name": cleaned,
+            "spans": len(spans),
+            "accepted": 0,
+            "rejected": 0,
+            "total_samples": 0,
+        }
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="mrec_enroll_"))
+    try:
+        wav16 = prepare_16k_mono(loop_wav, tmp_dir / "loop16k.wav")
+        store = voiceprint.VoiceprintStore(data_dir=data_dir)
+        res = voiceprint.extract_and_enroll_from_wav(store, wav16, cleaned, spans)
+        if res.get("accepted", 0) > 0:
+            store.save()
+        return {
+            "speaker_key": speaker_key,
+            "name": cleaned,
+            "spans": len(spans),
+            **res,
+        }
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool] | None = None) -> JobResult:
@@ -132,6 +254,7 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
         }
         lengths = [d for d in track_durs.values() if d > 0]
         audio_seconds = max(lengths) if lengths else 0.0
+        started_epoch_s = _resolve_started_epoch_s(job, audio_seconds)
 
         # 녹음 중 미리 전사된 결과가 현재 설정과 일치하면 재사용하고 남은 꼬리 구간만 처리합니다.
         pre = job.pre_transcribed
@@ -247,16 +370,154 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
             del tr
             gc.collect()
 
-        # 4) 합치기·쓰기
+        # 4) 상대방(스피커) 화자 구분 하이브리드(C → A → Voiceprint → B)
         pr.step(6)
-        utts = merge.merge_tracks(merge.mic_utterances(mic_out), merge.loop_utterances(loop_out))
+        t_spk = time.monotonic()
+        attendees = _clean_attendees(job.attendees)
+        teams_assigned: dict[int, str] = {}
+        teams_coverage = 0.0
+        clean_solo_spans: dict[str, list[tuple[float, float]]] = {}
+        turns = None
+        speaker_centroids: dict = {}
+        vp_matched: dict[str, tuple[str, float]] = {}
+        vp_enrolled: dict[str, dict] = {}
+        names: dict[str, str] = {}
+
+        if (job.folder / output.RESULT_JSON).is_file():
+            try:
+                _, _, old = output.load_result_json(job.folder)
+                for k in (merge.ME, merge.OTHER):
+                    if old.get(k):
+                        names[k] = old[k]
+            except (ValueError, KeyError, OSError):
+                pass
+
+        if loop_out and loop16 is not None:
+            # Stage 1 (C): 웹 Teams 발화자 로그 매칭
+            if job.enable_teams_log and started_epoch_s is not None and audio_seconds > 0:
+                try:
+                    from . import teams_log
+
+                    log_p = teams_log.teams_log_path(job.data_dir) if job.data_dir is not None else None
+                    intervals = teams_log.load_teams_intervals(
+                        started_epoch_s,
+                        track_durs["loop"] or audio_seconds,
+                        log_path=log_p,
+                    )
+                    if intervals:
+                        tm = teams_log.match_segments_to_teams([(s.start, s.end) for s in loop_out], intervals)
+                        teams_assigned = tm["assigned"]
+                        teams_coverage = float(tm["coverage"])
+                        clean_solo_spans = tm["clean_solo_spans"]
+                        for spk_name in teams_assigned.values():
+                            if spk_name:
+                                names[f"{merge.TEAMS_PREFIX}{spk_name}"] = spk_name
+                        log.info("웹 Teams 화자 로그 매칭: %.0f%% (%d/%d)",
+                                 teams_coverage * 100, len(teams_assigned), len(loop_out))
+                except Exception as e:
+                    log.warning("웹 Teams 화자 로그 읽기 실패(건너뜀): %s", e)
+
+            # Stage 2 (A): 오디오 화자 분리 (모델이 있고 C 커버리지가 90% 미만일 때)
+            has_diarize = (
+                models.path(models.SEGMENTATION).is_file()
+                and models.path(models.EMBEDDING).is_file()
+            )
+            if job.enable_diarize and teams_coverage < TEAMS_FULL_COVERAGE and has_diarize:
+                try:
+                    from . import diarize
+
+                    max_spk = (
+                        int(job.num_speakers)
+                        if job.num_speakers is not None
+                        else (max(len(attendees) - 1, 2) if attendees else diarize.MAX_AUTO_SPEAKERS)
+                    )
+                    turns, speaker_centroids = diarize.diarize_file(
+                        loop16,
+                        num_speakers=job.num_speakers,
+                        max_speakers=max_spk,
+                        speech=[(s.start, s.end) for s in loop_out],
+                        progress_cb=lambda f: pr.part(f * 0.8),
+                        cancel=cancel,
+                    )
+                except InterruptedError:
+                    raise
+                except Exception as e:
+                    log.warning("오디오 화자 분리 실패(2트랙으로 대체): %s", e)
+                    turns = None
+                    speaker_centroids = {}
+
+            # Stage 3 (Voiceprint): C 단독 발화 자동 학습 + A 클러스터 성문 매칭
+            if job.enable_voiceprint and (clean_solo_spans or speaker_centroids):
+                try:
+                    from . import diarize, voiceprint
+
+                    store = voiceprint.VoiceprintStore(data_dir=job.data_dir)
+                    if clean_solo_spans and models.path(models.EMBEDDING).is_file():
+                        embedder = diarize.make_embedder()
+                        any_enrolled = False
+                        for spk_name, spans in clean_solo_spans.items():
+                            res_e = voiceprint.extract_and_enroll_from_wav(
+                                store, loop16, spk_name, spans, embedder=embedder
+                            )
+                            vp_enrolled[spk_name] = res_e
+                            if res_e.get("accepted", 0) > 0:
+                                any_enrolled = True
+                        if any_enrolled:
+                            store.save()
+
+                    if speaker_centroids:
+                        cluster_map = {f"spk{int(k) + 1}": v for k, v in speaker_centroids.items()}
+                        vp_matched = store.match_clusters(
+                            cluster_map, attendee_names=attendees or None
+                        )
+                        for spk_key, (matched_name, _sim) in vp_matched.items():
+                            names[spk_key] = matched_name
+                except Exception as e:
+                    log.warning("음성 지문 처리 실패(건너뜀): %s", e)
+
+        pr.part(1.0)
+        timings["speakers"] = time.monotonic() - t_spk
+
+        # 5) 합치기·쓰기
+        pr.step(7)
+        vp_name_map = {k: v[0] for k, v in vp_matched.items()} if vp_matched else None
+        loop_utts = merge.assign_speakers_hybrid(
+            loop_out,
+            turns=turns,
+            teams_assigned=teams_assigned or None,
+            voiceprint_names=vp_name_map,
+        )
+        utts = merge.merge_tracks(merge.mic_utterances(mic_out), loop_utts)
+
+        if teams_assigned and turns:
+            speaker_mode = "hybrid"
+        elif teams_assigned:
+            speaker_mode = "teams_web"
+        elif turns and vp_matched:
+            speaker_mode = "diarize+voiceprint"
+        elif turns:
+            speaker_mode = "diarize"
+        else:
+            speaker_mode = "2track"
+
         meta = dict(job.meta)
         meta.setdefault("started_at", None)
+        if started_epoch_s is not None:
+            meta["started_epoch_s"] = round(started_epoch_s, 3)
         if meta.get("seconds") is None:
             meta["seconds"] = round(audio_seconds, 1)
         meta["language"] = job.language or "auto"
         meta["processed_at"] = output.now_iso()
         meta["mode"] = "two_tracks" if (job.mic and job.loop) else "single_file"
+        meta["speaker_mode"] = speaker_mode
+        if attendees:
+            meta["attendees"] = attendees
+        if vp_matched:
+            meta["voiceprint_matched"] = {
+                k: {"name": v[0], "sim": round(float(v[1]), 3)} for k, v in vp_matched.items()
+            }
+        if vp_enrolled:
+            meta["voiceprint_enrolled"] = vp_enrolled
         if lang_stats:
             meta["language_detection"] = lang_stats  # 트랙별 언어 판별 기술 정보(구간 수·언어별 초)
         meta["model"] = job.model
@@ -276,21 +537,12 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                      ", ".join(f"{k} {t:.1f}초" for k, v in dropped.items() for t in v))
         if hint:
             meta["hints"] = {k: hint[k] for k in ("used", "dropped", "file", "read") if k in hint}
-        names = {}
-        if (job.folder / output.RESULT_JSON).is_file():
-            try:
-                _, _, old = output.load_result_json(job.folder)
-                for k in (merge.ME, merge.OTHER):
-                    if old.get(k):
-                        names[k] = old[k]
-            except (ValueError, KeyError, OSError):
-                pass
         outs = output.write_outputs(job.folder, utts, meta, names)
         pr.part(1.0)
         timings["total"] = time.monotonic() - t_all
         # 기술 정보만 기록(회의 내용 없음)
-        log.info("처리 완료: 길이 %.0f초, 발언 %d개, 소요 %.0f초",
-                 audio_seconds, len(utts), timings["total"])
+        log.info("처리 완료: 길이 %.0f초, 발언 %d개, 화자모드 %s, 소요 %.0f초",
+                 audio_seconds, len(utts), speaker_mode, timings["total"])
         return JobResult(outs, len(utts), merge.speakers_in(utts), timings, audio_seconds, n_dropped)
     finally:
         for p in work.glob("*"):

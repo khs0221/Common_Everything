@@ -507,6 +507,280 @@
     }
   }
 
+  // ------------------------------------------------------------------
+  // Active Speaker Observer (Feature C: Web Teams speaker logging)
+  // ------------------------------------------------------------------
+
+  const SPEAKER_POLL_ACTIVE_MS = 400;
+  const SPEAKER_POLL_IDLE_MS = 2000;
+  const SPEAKER_HEARTBEAT_MS = 5000;
+
+  const CALL_ACTIVE_SELECTORS = [
+    '[data-tid="hangup-main-btn"]',
+    "#hangup-button",
+    'button[data-tid*="hangup"]',
+    '[data-tid="call-duration"]',
+    '[data-tid="calling-screen"]',
+    '[data-tid="calling-stage"]',
+    '[data-tid="video-gallery"]',
+    'button[aria-label*="통화 끊기"]',
+    'button[aria-label*="Hang up" i]',
+    'button[aria-label*="나가기"]',
+    'button[aria-label*="Leave"]'
+  ];
+
+  const SPEAKER_INDICATOR_SELECTORS = [
+    '[data-tid="voice-level-stream-outline"]',
+    '[data-is-speaking="true"]',
+    '[class*="speaking" i]',
+    '[aria-label*="speaking" i]',
+    '[aria-label*="말하는 중"]',
+    '[data-tid*="roster-participant" i] [data-tid*="speaking" i]',
+    '[data-tid*="participant-item" i] [class*="speaking" i]',
+    '[data-tid*="attendee" i] [class*="speaking" i]',
+    '[role="treeitem"][aria-label*="speaking" i]',
+    '[role="treeitem"][aria-label*="말하는 중"]',
+    '[role="listitem"][aria-label*="speaking" i]',
+    '[role="listitem"][aria-label*="말하는 중"]'
+  ];
+
+  const SPEAKER_CONTAINER_SELECTOR = [
+    '[data-tid="video-tile"]',
+    '[data-tid*="participant-tile"]',
+    '[data-tid*="participant-item"]',
+    '[data-tid*="roster-participant"]',
+    '[data-tid*="attendee"]',
+    '[data-tid="call-participant"]',
+    '[data-cid*="participant"]',
+    '[role="listitem"]',
+    '[role="treeitem"]'
+  ].join(", ");
+
+  const SPEAKER_NAME_SELECTORS = [
+    '[data-tid="video-tile-name"]',
+    '[data-tid*="display-name"]',
+    '[data-tid*="participant-name"]',
+    '[data-tid*="roster-participant-name"]',
+    '[data-tid="call-participant-name"]',
+    '[data-tid*="avatar-name"]',
+    ".fui-Persona__primaryText",
+    '[class*="displayName" i]',
+    '[class*="participantName" i]'
+  ];
+
+  const IGNORED_SPEAKER_LABELS = new Set([
+    "speaking",
+    "말하는 중",
+    "음소거",
+    "음소거됨",
+    "mute",
+    "muted",
+    "unmute",
+    "나가기",
+    "leave",
+    "더 보기",
+    "more",
+    "participants",
+    "참가자"
+  ]);
+
+  function isInTeamsCall() {
+    try {
+      return Boolean(findFirstVisible(CALL_ACTIVE_SELECTORS));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getMeetingTitle() {
+    try {
+      const titleEl = findFirstVisible([
+        '[data-tid="call-title"]',
+        '[data-tid="meeting-title"]'
+      ]);
+      const rawTitle = (titleEl && (titleEl.innerText || titleEl.textContent)) || document.title || "";
+      const cleaned = rawTitle
+        .replace(/^\(\d+\)\s*/, "")
+        .replace(/\s*\|\s*Microsoft Teams.*$/i, "")
+        .replace(/\s*-\s*Microsoft Teams.*$/i, "")
+        .trim();
+      return cleaned === "Microsoft Teams" ? "" : cleaned;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function cleanSpeakerName(raw) {
+    if (!raw || typeof raw !== "string") return "";
+    let s = raw.replace(/\s+/g, " ").trim();
+    if (!s) return "";
+
+    // Strip speaking / status phrases in aria-labels
+    s = s
+      .replace(/[,·•|\-–—]?\s*(is\s+currently\s+speaking|is\s+speaking|currently\s+speaking|speaking)\b.*$/i, "")
+      .replace(/[,·•|\-–—]?\s*(이\(가\)\s*)?말하는\s*중.*$/i, "")
+      .replace(/[,·•|\-–—]?\s*(muted|unmuted|음소거됨|음소거\s*해제됨|음소거)\b.*$/i, "");
+
+    // Strip common parenthetical status suffixes (repeat to handle stacked tags like "(외부) (발표자)")
+    const suffixPattern = /\s*\((?:외부|게스트|발표자|주최자|참석자|나|본인|음소거됨|음소거|음소거\s*해제됨|손을\s*듦|대기실|external|guest|presenter|organizer|attendee|you|me|muted|unmuted|hand\s*raised|verified)\)\s*$/i;
+    let prev;
+    do {
+      prev = s;
+      s = s.replace(suffixPattern, "").trim();
+    } while (s !== prev);
+
+    // Strip trailing punctuation/separators
+    s = s.replace(/[\s,·•|:;\-–—]+$/g, "").replace(/^[\s,·•|:;\-–—]+/g, "").trim();
+
+    if (!s || s.length > 80) return "";
+    if (IGNORED_SPEAKER_LABELS.has(s.toLowerCase())) return "";
+    return s;
+  }
+
+  function isActiveSpeakingElement(el) {
+    if (!el || !isVisible(el)) return false;
+
+    const isSpeakingAttr = (el.getAttribute("data-is-speaking") || "").toLowerCase();
+    if (isSpeakingAttr === "false") return false;
+
+    const cls = typeof el.className === "string" ? el.className.toLowerCase() : "";
+    if (
+      cls.includes("not-speaking") ||
+      cls.includes("non-speaking") ||
+      cls.includes("notspeaking") ||
+      cls.includes("inactive") ||
+      cls.includes("hidden")
+    ) {
+      return false;
+    }
+
+    const aria = (el.getAttribute("aria-label") || "").toLowerCase();
+    if (
+      aria.includes("not speaking") ||
+      aria.includes("stopped speaking") ||
+      aria.includes("말하지 않는")
+    ) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function extractSpeakerNameFromElement(el) {
+    // 1. Direct aria-label mentioning speaking
+    const selfAria = el.getAttribute("aria-label") || "";
+    if (/speaking|말하는\s*중/i.test(selfAria)) {
+      const cleaned = cleanSpeakerName(selfAria);
+      if (cleaned) return cleaned;
+    }
+
+    // 2. Nearest participant tile / roster container
+    const container = el.closest(SPEAKER_CONTAINER_SELECTOR) || el.parentElement;
+    if (container) {
+      for (const nameSel of SPEAKER_NAME_SELECTORS) {
+        let nameNode = null;
+        try {
+          nameNode = container.querySelector(nameSel);
+        } catch (_) {
+          continue;
+        }
+        if (nameNode) {
+          const text = nameNode.innerText || nameNode.textContent || nameNode.getAttribute("aria-label") || nameNode.getAttribute("title") || "";
+          const cleaned = cleanSpeakerName(text);
+          if (cleaned) return cleaned;
+        }
+      }
+
+      const containerLabel = container.getAttribute("aria-label") || container.getAttribute("title") || "";
+      if (containerLabel) {
+        const cleaned = cleanSpeakerName(containerLabel);
+        if (cleaned) return cleaned;
+      }
+
+      const lines = (container.innerText || "")
+        .split(/\r?\n/)
+        .map((line) => cleanSpeakerName(line))
+        .filter(Boolean);
+      if (lines.length > 0) return lines[0];
+    }
+
+    // 3. Fallback to element's own title/text
+    return cleanSpeakerName(el.getAttribute("title") || el.innerText || "");
+  }
+
+  function detectActiveSpeakers() {
+    const speakerSet = new Set();
+    for (const sel of SPEAKER_INDICATOR_SELECTORS) {
+      let nodes;
+      try {
+        nodes = document.querySelectorAll(sel);
+      } catch (_) {
+        continue;
+      }
+      for (const el of nodes) {
+        if (!isActiveSpeakingElement(el)) continue;
+        const name = extractSpeakerNameFromElement(el);
+        if (name) speakerSet.add(name);
+      }
+    }
+    return Array.from(speakerSet).sort();
+  }
+
+  function startSpeakerObserver() {
+    let lastSpeakerKey = "";
+    let lastSentAt = 0;
+    let wasInCall = false;
+
+    function emitSpeakerEvent(speakers) {
+      try {
+        const ts_ms = Date.now();
+        const meeting_title = getMeetingTitle();
+        lastSpeakerKey = speakers.join("\u0000");
+        lastSentAt = ts_ms;
+        chrome.runtime
+          .sendMessage({
+            type: "SPEAKER_EVENT",
+            ts_ms,
+            speakers,
+            meeting_title
+          })
+          .catch(() => {});
+      } catch (_) {
+        // Ignore extension context invalidation or transient runtime errors
+      }
+    }
+
+    function poll() {
+      let nextDelay = SPEAKER_POLL_IDLE_MS;
+      try {
+        const inCall = isInTeamsCall();
+        if (inCall) {
+          wasInCall = true;
+          nextDelay = SPEAKER_POLL_ACTIVE_MS;
+          const speakers = detectActiveSpeakers();
+          const key = speakers.join("\u0000");
+          const now = Date.now();
+
+          if (key !== lastSpeakerKey) {
+            emitSpeakerEvent(speakers);
+          } else if (speakers.length > 0 && now - lastSentAt >= SPEAKER_HEARTBEAT_MS) {
+            emitSpeakerEvent(speakers);
+          }
+        } else if (wasInCall) {
+          wasInCall = false;
+          if (lastSpeakerKey !== "") {
+            emitSpeakerEvent([]);
+          }
+        }
+      } catch (_) {
+        // Never interfere with Teams UI or auto-join flow
+      }
+      setTimeout(poll, nextDelay);
+    }
+
+    setTimeout(poll, SPEAKER_POLL_IDLE_MS);
+  }
+
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg) return;
     if (msg.type === "START_AUTO_JOIN") {
@@ -517,4 +791,7 @@
   });
 
   runAutoJoin();
+  try {
+    startSpeakerObserver();
+  } catch (_) {}
 })();
