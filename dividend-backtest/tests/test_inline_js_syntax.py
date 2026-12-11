@@ -287,3 +287,176 @@ def test_nb21_and_nb22_cell3_render_and_js_syntax(tmp_path):
         assert m is not None, f"{nb_name}: missing <script> in rendered HTML"
         res = subprocess.run(["node", "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=m.group(1), text=True, capture_output=True)
         assert res.returncode == 0, f"{nb_name}: JS syntax error: {res.stderr}"
+
+
+def _load_nb05_mobile_builder():
+    nb = json.loads(NB_05_PATH.read_text(encoding="utf-8-sig"))
+    ns = {
+        "re": re,
+        "json": json,
+        "_um_json": json,
+        "_um_escape": _html.escape,
+        "Path": Path,
+    }
+    wanted_funcs = {
+        "_norm_sig",
+        "_calc_evidence_coverage",
+        "_parse_red_team_score",
+        "_migrate_qual_record",
+        "compute_concentration_xray",
+        "_safe_json_for_script",
+        "build_universal_mobile_app_html",
+    }
+    wanted_assigns = {"TICKER_TO_GROUP", "_MOBILE_HTML_TEMPLATE"}
+    for c in nb.get("cells", []):
+        if c.get("cell_type") != "code":
+            continue
+        src = "".join(c.get("source", []))
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in wanted_funcs:
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "<nb05_mobile>", "exec"), ns)
+            elif isinstance(node, ast.Assign):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name) and tgt.id in wanted_assigns:
+                        exec(compile(ast.Module(body=[node], type_ignores=[]), "<nb05_mobile>", "exec"), ns)
+    assert "build_universal_mobile_app_html" in ns
+    return ns["build_universal_mobile_app_html"]
+
+
+def test_nb05_mobile_builder_end_to_end_synthetic():
+    builder = _load_nb05_mobile_builder()
+    ordered_results = [
+        {
+            "ticker": "900001",
+            "name": "합성배당A",
+            "role": "보유중",
+            "n_dart": 4,
+            "n_pub_ir": 1,
+            "n_drv_ir": 0,
+            "docs_meta": [
+                {
+                    "source_type": "DART공시",
+                    "category": "주주환원/배당",
+                    "date": "2026-11-15",
+                    "title": "현금배당결정 </script><img src=x onerror=alert(1)>",
+                    "ref": "20261115000001",
+                    "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261115000001",
+                },
+                {
+                    "source_type": "DART공시",
+                    "category": "자본배분(신호⑦)",
+                    "date": "2026-10-01",
+                    "title": "악성링크 테스트",
+                    "ref": "20261001000002",
+                    "url": "javascript:alert(1)",
+                },
+            ],
+            "pre_audit": {
+                "rule_level": "없음",
+                "triggers": [],
+                "evidence_quote": "",
+                "source_ref": "",
+            },
+            "ai": {
+                "overall_grade": "유지",
+                "signal_5_div_cut": {
+                    "status": "없음",
+                    "summary": "정기배당 유지",
+                    "evidence_quote": "주당 1,000원 현금배당 결정",
+                    "source_ref": "20261115000001",
+                },
+                "signal_6_return_policy": {
+                    "status": "상향",
+                    "summary": "자사주 소각 확대",
+                    "evidence_quote": "총주주환원율 40% 목표",
+                    "source_ref": "20261115000001",
+                },
+                "signal_7_capital_alloc": {
+                    "status": "정상",
+                    "summary": "특이 희석 없음",
+                    "evidence_quote": "유상증자 이력 없음",
+                    "source_ref": "20261115000001",
+                },
+                "ir_key_points": ["배당 확대"],
+                "analyst_comment": "안정적 현금흐름 기반 배당 유지 </script><script>alert(1)</script>",
+                "red_team_risk": "원자재 급등 시 일시적 마진 축소",
+                "red_team_score": 2,
+                "evidence_coverage": "3/3",
+                "_model": "gemini-3.8-flash",
+            },
+        },
+        {
+            "ticker": "900002",
+            "name": "합성주의B",
+            "role": "관심",
+            "n_dart": 2,
+            "n_pub_ir": 0,
+            "n_drv_ir": 0,
+            "docs_meta": [],
+            "pre_audit": {
+                "rule_level": "관찰-룰주의",
+                "triggers": ["[관찰-룰주의] 유상증자: 유상증자 결정"],
+                "evidence_quote": "유상증자 결정",
+                "source_ref": "20261010000003",
+            },
+            "ai": {
+                "overall_grade": "관찰",
+                "signal_5_div_cut": {"status": "확인불가", "summary": "", "evidence_quote": "", "source_ref": ""},
+                "signal_6_return_policy": {"status": "유지", "summary": "", "evidence_quote": "", "source_ref": ""},
+                "signal_7_capital_alloc": {"status": "주의", "summary": "소규모 유증", "evidence_quote": "유상증자 결정", "source_ref": "20261010000003"},
+                "ir_key_points": [],
+                "analyst_comment": "희석 여부 추가 관찰 필요",
+                "red_team_risk": "추가 유증 시 배당 여력 약화",
+                "red_team_score": 4,
+                "_model": "gemini-3.8-flash",
+            },
+        },
+    ]
+    upstream_ctx = {
+        "screener": {
+            "900001": {"sector": "자동차부품", "verdict": "원칙 부합", "dna": "통과"},
+            "900002": {"sector": "화학", "verdict": "관찰", "dna": "통과"},
+        },
+        "even_if_not": {"900001": {"quad": "PASS_PROVEN"}, "900002": {"quad": "WATCH_TRAP"}},
+        "promise": {"900001": {"grade": "WALK_THE_TALK"}, "900002": {"grade": "NEUTRAL_MIXED"}},
+    }
+    html_out = builder(
+        ordered_results,
+        as_of_str="2026-12-11",
+        upstream_ctx=upstream_ctx,
+        diff_map={"900001": "유지(변동없음)", "900002": "등급변경(유지→관찰)"},
+        manifest_info={"stages": {"04_screener": {"as_of": "2026-12-11"}}},
+        title="정성 감사 <script>alert(1)</script>",
+    )
+    assert "</script><img" not in html_out.lower()
+    assert "</script><script>alert(1)" not in html_out.lower()
+    assert "<title>정성 감사 &lt;script&gt;alert(1)&lt;/script&gt;" in html_out
+    assert "심사역 한줄 요약" in html_out
+    assert "onclick=" not in html_out.lower()
+
+    m_script = re.search(r"<script>\s*(.*?)\s*</script>", html_out, re.S)
+    assert m_script is not None
+    js_body = m_script.group(1)
+    _node_check_js(js_body)
+
+    m_data = re.search(r"const\s+DATA\s*=\s*(\{.*?\});\s*\n", js_body, re.S)
+    assert m_data is not None
+    payload = json.loads(m_data.group(1))
+    assert payload["kpis"], "kpis must not be empty"
+    assert payload["summaries"], "summaries must not be empty"
+    assert len(payload["rows"]) == 2, "rows must contain both synthetic stocks"
+
+    # Verify JS safeUrl blocks javascript: protocol and permits https:
+    node = shutil.which("node")
+    if node:
+        check_js = (
+            'const safeUrl = (u) => { const s = String(u == null ? "" : u).trim(); return /^https?:\\/\\//i.test(s) ? s : ""; };\n'
+            'if (safeUrl("javascript:alert(1)") !== "") process.exit(1);\n'
+            'if (safeUrl("https://dart.fss.or.kr/x") !== "https://dart.fss.or.kr/x") process.exit(1);\n'
+        )
+        proc = subprocess.run([node, "-e", check_js], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr

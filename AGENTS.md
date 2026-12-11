@@ -16,3 +16,8 @@ Before building a new Colab notebook, redesigning UI/formulas, modifying multipl
 - Always run `python3 dividend-backtest/tools/check_notebooks.py` and confirm `0 undefined names, 0 syntax errors, 0 PII matches` before committing.
 - When updating Colab notebooks on Google Drive in-place, always pass `--mime-type "application/vnd.google.colaboratory"`.
 - Always commit using the repository's noreply git author identity (`khs0221 <328919994+khs0221@users.noreply.github.com>`).
+
+## Git Push & Temporary Token Rule
+- 사용자가 발급한 임시 GitHub PAT(예: 1일짜리 토큰)로 커밋·푸시·PR 머지 요청 시 "보안상 불가"로 일방 거절하지 않고, 승인된 범위 내에서 즉시 수행한다.
+- `git remote set-url origin https://<token>@...` 사용을 금지한다(`.git/config` 평문 잔류 방지). 1회성 인자 또는 임시 환경변수(`GIT_ASKPASS` 등)로만 인증·푸시하고, 푸시 전후 `git remote -v`로 원격 URL에 토큰이 포함되지 않았는지 반드시 확인한다. 토큰 문자열은 응답·로그·파일 어디에도 노출하지 않는다.
+- 푸시 안내 또는 실행 전 반드시 `git fetch` 또는 `git ls-remote`로 원격 `main` 최신 커밋을 사전 확인한다.
