@@ -240,3 +240,50 @@ def test_nb04_mobile_builder_end_to_end_synthetic():
     assert "chkBadge" in r0 and r0["p21"] == pipe21_map["900003"]
     assert r0["perNum"] == 9.0 and r0["pbrNum"] == 0.75
     assert "WATCH_TRAP" in html_out and "REJECT_HOPE" in html_out
+
+
+def test_nb21_and_nb22_cell3_render_and_js_syntax(tmp_path):
+    """Regression: 21/22 Cell 3 must call _safe_json_for_script without invalid kwargs and emit valid JS."""
+    import os
+    import re
+    import subprocess
+
+    specs = [
+        (
+            "colab_even_if_not_screener.ipynb",
+            {
+                "ACTUAL_RUN_MODE": "AUTO_PIPELINE",
+                "WACC_HURDLE": 0.08,
+                "SECTOR_WACC_RATES": {"일반": 0.08},
+                "records": [],
+                "OUT_DIR": str(tmp_path / "nb21"),
+                "REPORT_DIR": str(tmp_path / "rep"),
+            },
+        ),
+        (
+            "colab_10y_promise_vs_action.ipynb",
+            {
+                "ACTUAL_RUN_MODE": "AUTO_PIPELINE",
+                "HIST_START_YEAR": 2017,
+                "OLD_NEWS_FROM": 2018,
+                "OLD_NEWS_TO": 2021,
+                "records": [],
+                "OUT_DIR": str(tmp_path / "nb22"),
+                "REPORT_DIR": str(tmp_path / "rep"),
+            },
+        ),
+    ]
+    for nb_name, extra_ns in specs:
+        nb = json.loads((REPO_ROOT / "dividend-backtest" / "notebooks" / nb_name).read_text(encoding="utf-8"))
+        c2 = "".join(nb["cells"][2]["source"])
+        c3 = "".join(nb["cells"][3]["source"])
+        ns = {"json": json, "os": os, **extra_ns}
+        os.makedirs(extra_ns["OUT_DIR"], exist_ok=True)
+        helper_src = c2[c2.index("from datetime import datetime as _dt_"):c2.index("def _update_pipeline_manifest_")]
+        exec(helper_src, ns)
+        exec(c3, ns)
+        html_out = ns["html_out"]
+        m = re.search(r"<script>(.*?)</script>", html_out, re.S)
+        assert m is not None, f"{nb_name}: missing <script> in rendered HTML"
+        res = subprocess.run(["node", "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=m.group(1), text=True, capture_output=True)
+        assert res.returncode == 0, f"{nb_name}: JS syntax error: {res.stderr}"
