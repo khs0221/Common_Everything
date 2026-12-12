@@ -166,3 +166,13 @@ def test_price_cache_overlap_gap_detection():
     df_split = pd.DataFrame({"open": 20.0, "high": 21.0, "low": 19.8, "close": [20.0, 20.1, 20.5], "volume": 5000.0}, index=idx_new)
     _, need_full_split = merge(df_old, df_split)
     assert need_full_split is True
+
+
+def test_fsc_dividend_schedule_empty_string_items_guard():
+    ns = _load_nb04_funcs(
+        {"_num", "fetch_fsc_dividend_schedule"},
+        {"_http_get_retry": lambda *a, **kw: _FakeResp(200, {"response": {"body": {"items": ""}}})},
+    )
+    res = ns["fetch_fsc_dividend_schedule"]("1301110006246", "005930", "valid_key")
+    assert res["latest_bas_dt"] == ""
+    assert res["div_cycle"] == ""
