@@ -676,39 +676,78 @@ def diagnose_ticker(
 
     latest_equity_negative = periods[-1] in equity_negative_periods
 
+    lcl_reasons: list[str] = []
+    peakout_reasons: list[str] = []
+    watch_reasons: list[str] = []
+
+    if latest_equity_negative:
+        lcl_reasons.append("최신 기수 자본잠식(자본≤0)")
+    if roe_spc["lcl_breach"]:
+        lcl_reasons.append(
+            f"ROE 관리하한(LCL) 이탈 (최근 {roe_spc['latest_value']:.1f}% < LCL {roe_spc['lcl_base']:.1f}%)"
+        )
+    if cov_spc["lcl_breach"]:
+        lcl_reasons.append(
+            f"배당커버리지 관리하한(LCL) 이탈 (최근 {cov_spc['latest_value']:.2f}x < LCL {cov_spc['lcl_base']:.2f}x)"
+        )
+    if roe_cap["status"] == "CONSTANT_BELOW_LSL":
+        lcl_reasons.append(f"ROE 고정값이 하한 기준({roe_lsl:.1f}%) 이하")
+    if cov_cap["status"] == "CONSTANT_BELOW_LSL":
+        lcl_reasons.append(f"배당커버리지 고정값이 하한 기준({coverage_lsl:.1f}x) 이하")
+    if zero_dps_after_payout and roe_cap["ppl"] is not None and float(roe_cap["ppl"]) < 1.0:
+        lcl_reasons.append(f"무배당 전환(DPS=0) + ROE P_pl 1.0 미만 ({float(roe_cap['ppl']):.2f})")
+
+    if peakout["peakout_risk"]:
+        ptype = peakout.get("peakout_type") or "PEAKOUT"
+        if ptype == "PEAKOUT_OVEREXTENDED":
+            peakout_reasons.append("ROE 평소 상한(UCL) 돌파 과열 + 변동성 확대 (고점 피크아웃 경보)")
+        elif ptype == "PEAKOUT_ROLLOVER":
+            peakout_reasons.append("최근 ROE 정점 이후 급락 + 안전여유도(P_pl) 하락 (실적 꺾임 경보)")
+        else:
+            peakout_reasons.append(f"ROE 피크아웃 위험 감지 ({ptype})")
+
+    if roe_spc["consecutive_drop"] >= 3:
+        watch_reasons.append(f"ROE {roe_spc['consecutive_drop']}기 연속 하락")
+    if cov_spc["consecutive_drop"] >= 3:
+        watch_reasons.append(f"배당커버리지 {cov_spc['consecutive_drop']}기 연속 하락")
+    if roe_spc["mr_shock_breach"]:
+        watch_reasons.append("ROE 직전 기수 대비 급락 충격(MR 상한 초과)")
+    if cov_spc["mr_shock_breach"]:
+        watch_reasons.append("배당커버리지 직전 기수 대비 급락 충격(MR 상한 초과)")
+    if zero_dps_after_payout:
+        watch_reasons.append("기존 배당 지급 후 무배당 전환(DPS=0)")
+    if roe_cap["ppl"] is not None and float(roe_cap["ppl"]) < 1.0:
+        watch_reasons.append(f"ROE 안전여유도(P_pl) 1.0 미만 ({float(roe_cap['ppl']):.2f})")
+    if cov_cap["ppl"] is not None and float(cov_cap["ppl"]) < 1.0:
+        watch_reasons.append(f"배당커버리지 안전여유도(P_pl) 1.0 미만 ({float(cov_cap['ppl']):.2f})")
+    if roe_valid and roe_res["company_specific_weakness"]:
+        lr = roe_res.get("latest_residual")
+        lr_txt = f" (잔차 {lr:+.1f}%p)" if lr is not None else ""
+        watch_reasons.append(f"ROE 동종 기준 대비 개별 약세{lr_txt}")
+    if cov_valid and cov_res["company_specific_weakness"]:
+        lr = cov_res.get("latest_residual")
+        lr_txt = f" (잔차 {lr:+.2f}x)" if lr is not None else ""
+        watch_reasons.append(f"배당커버리지 동종 기준 대비 개별 약세{lr_txt}")
+
     # Signal Priority
     if latest_equity_negative:
         signal = "LCL_BREACH"
+        signal_reasons = lcl_reasons + peakout_reasons + watch_reasons
     elif not roe_valid and not cov_valid:
         signal = "INSUFFICIENT_DATA"
-    elif (
-        roe_spc["lcl_breach"]
-        or cov_spc["lcl_breach"]
-        or roe_cap["status"] == "CONSTANT_BELOW_LSL"
-        or cov_cap["status"] == "CONSTANT_BELOW_LSL"
-        or (
-            zero_dps_after_payout
-            and roe_cap["ppl"] is not None
-            and float(roe_cap["ppl"]) < 1.0
-        )
-    ):
+        signal_reasons = ["ROE 및 배당커버리지 모두 유효 표본 5기 미만"]
+    elif lcl_reasons:
         signal = "LCL_BREACH"
-    elif peakout["peakout_risk"]:
+        signal_reasons = lcl_reasons + peakout_reasons + watch_reasons
+    elif peakout_reasons:
         signal = "PEAKOUT_RISK"
-    elif (
-        roe_spc["consecutive_drop"] >= 3
-        or cov_spc["consecutive_drop"] >= 3
-        or roe_spc["mr_shock_breach"]
-        or cov_spc["mr_shock_breach"]
-        or zero_dps_after_payout
-        or (roe_cap["ppl"] is not None and float(roe_cap["ppl"]) < 1.0)
-        or (cov_cap["ppl"] is not None and float(cov_cap["ppl"]) < 1.0)
-        or (roe_valid and roe_res["company_specific_weakness"])
-        or (cov_valid and cov_res["company_specific_weakness"])
-    ):
+        signal_reasons = peakout_reasons + watch_reasons
+    elif watch_reasons:
         signal = "WATCH"
+        signal_reasons = watch_reasons
     else:
         signal = "STABLE"
+        signal_reasons = []
 
     commentary = _build_commentary(
         name=name,
@@ -730,6 +769,7 @@ def diagnose_ticker(
         "periods": periods,
         "latest_period": periods[-1],
         "signal": signal,
+        "signal_reasons": signal_reasons,
         "completeness": completeness,
         "valid_metric_count": valid_count,
         "zero_dps_after_payout": zero_dps_after_payout,

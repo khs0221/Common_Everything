@@ -90,6 +90,16 @@
     .flag.warn { background: #ffedd5; color: #9a3412; }
     .flag.danger { background: #fee2e2; color: #991b1b; }
     .flag.muted { background: #f1f5f9; color: #475569; }
+    .reason-cell { white-space: normal; min-width: 220px; max-width: 340px; font-size: 0.78rem; color: #334155; line-height: 1.4; }
+    .reason-box {
+      border-left: 4px solid #b45309;
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+    }
+    .reason-title { font-size: 0.82rem; font-weight: 800; margin-bottom: 4px; }
+    .reason-box ul { margin: 0; padding-left: 18px; font-size: 0.82rem; color: #1e293b; line-height: 1.5; }
+    .reason-box li { margin-bottom: 2px; }
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -271,6 +281,7 @@
             <th>종목명</th>
             <th>섹터</th>
             <th>신호</th>
+            <th>판정 사유</th>
             <th>진단 완전성</th>
             <th>최근 ROE</th>
             <th>ROE P_pl</th>
@@ -281,7 +292,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>064960</code></td><td><strong>SNT모티브</strong></td><td>general</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td>2/2 지표</td><td>10.6%</td><td>0.29</td><td>0.23</td><td>2.53x</td><td>0.54</td><td>섹터</td></tr><tr><td><code>030000</code></td><td><strong>제일기획</strong></td><td>general</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td>2/2 지표</td><td>14.2%</td><td>1.66</td><td>1.18</td><td>1.67x</td><td>0.62</td><td>섹터</td></tr><tr><td><code>005180</code></td><td><strong>빙그레</strong></td><td>general</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td>2/2 지표</td><td>14.3%</td><td>0.09</td><td>0.11</td><td>3.54x</td><td>0.37</td><td>섹터</td></tr><tr><td><code>138930</code></td><td><strong>BNK금융지주</strong></td><td>bank</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td>1/2 지표 (부분 진단)</td><td>6.8%</td><td>—</td><td>—</td><td>3.34x</td><td>0.39</td><td>섹터</td></tr><tr><td><code>029780</code></td><td><strong>삼성카드</strong></td><td>financial_holding</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td>1/2 지표 (부분 진단)</td><td>7.8%</td><td>—</td><td>—</td><td>2.22x</td><td>0.49</td><td>시장(폴백)</td></tr><tr><td><code>175330</code></td><td><strong>JB금융지주</strong></td><td>bank</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td>1/2 지표 (부분 진단)</td><td>12.1%</td><td>—</td><td>—</td><td>3.46x</td><td>0.25</td><td>섹터</td></tr><tr><td><code>055550</code></td><td><strong>신한지주</strong></td><td>bank</td><td><span class="badge" style="color:#15803d;background:#dcfce7;">안정 (STABLE)</span></td><td>1/2 지표 (부분 진단)</td><td>7.9%</td><td>—</td><td>—</td><td>3.91x</td><td>1.86</td><td>섹터</td></tr><tr><td><code>086790</code></td><td><strong>하나금융지주</strong></td><td>bank</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td>1/2 지표 (부분 진단)</td><td>8.8%</td><td>—</td><td>—</td><td>3.51x</td><td>0.83</td><td>섹터</td></tr>
+          <tr><td><code>064960</code></td><td><strong>SNT모티브</strong></td><td>general</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td class="reason-cell">ROE 안전여유도(P_pl) 1.0 미만 (0.29) · 배당커버리지 안전여유도(P_pl) 1.0 미만 (0.54) · 배당커버리지 동종 기준 대비 개별 약세</td><td>2/2 지표</td><td>10.6%</td><td>0.29</td><td>0.23</td><td>2.53x</td><td>0.54</td><td>섹터</td></tr><tr><td><code>030000</code></td><td><strong>제일기획</strong></td><td>general</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td class="reason-cell">배당커버리지 안전여유도(P_pl) 1.0 미만 (0.62)</td><td>2/2 지표</td><td>14.2%</td><td>1.66</td><td>1.18</td><td>1.67x</td><td>0.62</td><td>섹터</td></tr><tr><td><code>005180</code></td><td><strong>빙그레</strong></td><td>general</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td class="reason-cell">ROE 안전여유도(P_pl) 1.0 미만 (0.09) · 배당커버리지 안전여유도(P_pl) 1.0 미만 (0.37)</td><td>2/2 지표</td><td>14.3%</td><td>0.09</td><td>0.11</td><td>3.54x</td><td>0.37</td><td>섹터</td></tr><tr><td><code>138930</code></td><td><strong>BNK금융지주</strong></td><td>bank</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td class="reason-cell">배당커버리지 4기 연속 하락 · 배당커버리지 안전여유도(P_pl) 1.0 미만 (0.39)</td><td>1/2 지표 (부분 진단)</td><td>6.8%</td><td>—</td><td>—</td><td>3.34x</td><td>0.39</td><td>섹터</td></tr><tr><td><code>029780</code></td><td><strong>삼성카드</strong></td><td>financial_holding</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td class="reason-cell">배당커버리지 안전여유도(P_pl) 1.0 미만 (0.49)</td><td>1/2 지표 (부분 진단)</td><td>7.8%</td><td>—</td><td>—</td><td>2.22x</td><td>0.49</td><td>시장(폴백)</td></tr><tr><td><code>175330</code></td><td><strong>JB금융지주</strong></td><td>bank</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td class="reason-cell">배당커버리지 안전여유도(P_pl) 1.0 미만 (0.25)</td><td>1/2 지표 (부분 진단)</td><td>12.1%</td><td>—</td><td>—</td><td>3.46x</td><td>0.25</td><td>섹터</td></tr><tr><td><code>055550</code></td><td><strong>신한지주</strong></td><td>bank</td><td><span class="badge" style="color:#15803d;background:#dcfce7;">안정 (STABLE)</span></td><td class="reason-cell">특이 경보 없음</td><td>1/2 지표 (부분 진단)</td><td>7.9%</td><td>—</td><td>—</td><td>3.91x</td><td>1.86</td><td>섹터</td></tr><tr><td><code>086790</code></td><td><strong>하나금융지주</strong></td><td>bank</td><td><span class="badge" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span></td><td class="reason-cell">배당커버리지 안전여유도(P_pl) 1.0 미만 (0.83)</td><td>1/2 지표 (부분 진단)</td><td>8.8%</td><td>—</td><td>—</td><td>3.51x</td><td>0.83</td><td>섹터</td></tr>
         </tbody>
       </table>
     </section>
@@ -296,6 +307,7 @@
                 </div>
                 <span class="badge lg" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span>
               </header>
+              <div class="reason-box" style="border-left-color:#b45309;background:#fef3c7;"><div class="reason-title" style="color:#b45309;">주의 (WATCH) 판정 사유</div><ul><li>ROE 안전여유도(P_pl) 1.0 미만 (0.29)</li><li>배당커버리지 안전여유도(P_pl) 1.0 미만 (0.54)</li><li>배당커버리지 동종 기준 대비 개별 약세</li></ul></div>
               
               <div class="kpi-grid">
                 <div class="kpi">
@@ -337,6 +349,7 @@
                 </div>
                 <span class="badge lg" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span>
               </header>
+              <div class="reason-box" style="border-left-color:#b45309;background:#fef3c7;"><div class="reason-title" style="color:#b45309;">주의 (WATCH) 판정 사유</div><ul><li>배당커버리지 안전여유도(P_pl) 1.0 미만 (0.62)</li></ul></div>
               <div class="flag-row"><span class="flag ok">Steady Compounder</span></div>
               <div class="kpi-grid">
                 <div class="kpi">
@@ -378,6 +391,7 @@
                 </div>
                 <span class="badge lg" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span>
               </header>
+              <div class="reason-box" style="border-left-color:#b45309;background:#fef3c7;"><div class="reason-title" style="color:#b45309;">주의 (WATCH) 판정 사유</div><ul><li>ROE 안전여유도(P_pl) 1.0 미만 (0.09)</li><li>배당커버리지 안전여유도(P_pl) 1.0 미만 (0.37)</li></ul></div>
               
               <div class="kpi-grid">
                 <div class="kpi">
@@ -419,6 +433,7 @@
                 </div>
                 <span class="badge lg" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span>
               </header>
+              <div class="reason-box" style="border-left-color:#b45309;background:#fef3c7;"><div class="reason-title" style="color:#b45309;">주의 (WATCH) 판정 사유</div><ul><li>배당커버리지 4기 연속 하락</li><li>배당커버리지 안전여유도(P_pl) 1.0 미만 (0.39)</li></ul></div>
               
               <div class="kpi-grid">
                 <div class="kpi">
@@ -460,6 +475,7 @@
                 </div>
                 <span class="badge lg" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span>
               </header>
+              <div class="reason-box" style="border-left-color:#b45309;background:#fef3c7;"><div class="reason-title" style="color:#b45309;">주의 (WATCH) 판정 사유</div><ul><li>배당커버리지 안전여유도(P_pl) 1.0 미만 (0.49)</li></ul></div>
               
               <div class="kpi-grid">
                 <div class="kpi">
@@ -501,6 +517,7 @@
                 </div>
                 <span class="badge lg" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span>
               </header>
+              <div class="reason-box" style="border-left-color:#b45309;background:#fef3c7;"><div class="reason-title" style="color:#b45309;">주의 (WATCH) 판정 사유</div><ul><li>배당커버리지 안전여유도(P_pl) 1.0 미만 (0.25)</li></ul></div>
               
               <div class="kpi-grid">
                 <div class="kpi">
@@ -543,6 +560,7 @@
                 <span class="badge lg" style="color:#15803d;background:#dcfce7;">안정 (STABLE)</span>
               </header>
               
+              
               <div class="kpi-grid">
                 <div class="kpi">
                   <span class="kpi-label">ROE 안전여유도 (P_pl / 하방 / 보수적 LCB)</span>
@@ -583,6 +601,7 @@
                 </div>
                 <span class="badge lg" style="color:#b45309;background:#fef3c7;">주의 (WATCH)</span>
               </header>
+              <div class="reason-box" style="border-left-color:#b45309;background:#fef3c7;"><div class="reason-title" style="color:#b45309;">주의 (WATCH) 판정 사유</div><ul><li>배당커버리지 안전여유도(P_pl) 1.0 미만 (0.83)</li></ul></div>
               
               <div class="kpi-grid">
                 <div class="kpi">

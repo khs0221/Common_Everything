@@ -412,6 +412,8 @@ def render_html_report(
         )
         bench_src = primary_res["benchmark_source"]
         bench_txt = "섹터" if bench_src == "sector" else "시장(폴백)"
+        reasons = res.get("signal_reasons") or []
+        reason_cell = " · ".join(reasons) if reasons else "특이 경보 없음"
 
         summary_rows.append(
             "<tr>"
@@ -419,6 +421,7 @@ def render_html_report(
             f"<td><strong>{_esc(res['name'])}</strong></td>"
             f"<td>{_esc(res['sector'])}</td>"
             f"<td><span class=\"badge\" style=\"color:{sig_fg};background:{sig_bg};\">{_esc(sig_label)}</span></td>"
+            f"<td class=\"reason-cell\">{_esc(reason_cell)}</td>"
             f"<td>{_esc(res['completeness'])}</td>"
             f"<td>{_esc(_fmt_num(roe_spc.get('latest_value'), 1, '%'))}</td>"
             f"<td>{_esc(_fmt_num(roe_cap.get('ppl'), 2))}</td>"
@@ -493,6 +496,18 @@ def render_html_report(
 
         flags_html = f'<div class="flag-row">{"".join(flags)}</div>' if flags else ""
 
+        card_reasons = res.get("signal_reasons") or []
+        if sig != "STABLE" and card_reasons:
+            reason_items = "".join(f"<li>{_esc(r)}</li>" for r in card_reasons)
+            reason_box_html = (
+                f'<div class="reason-box" style="border-left-color:{sig_fg};background:{sig_bg};">'
+                f'<div class="reason-title" style="color:{sig_fg};">{_esc(sig_label)} 판정 사유</div>'
+                f'<ul>{reason_items}</ul>'
+                f'</div>'
+            )
+        else:
+            reason_box_html = ""
+
         cards_html.append(
             f"""
             <article class="card">
@@ -503,6 +518,7 @@ def render_html_report(
                 </div>
                 <span class="badge lg" style="color:{sig_fg};background:{sig_bg};">{_esc(sig_label)}</span>
               </header>
+              {reason_box_html}
               {flags_html}
               <div class="kpi-grid">
                 <div class="kpi">
@@ -630,6 +646,16 @@ def render_html_report(
     .flag.warn {{ background: #ffedd5; color: #9a3412; }}
     .flag.danger {{ background: #fee2e2; color: #991b1b; }}
     .flag.muted {{ background: #f1f5f9; color: #475569; }}
+    .reason-cell {{ white-space: normal; min-width: 220px; max-width: 340px; font-size: 0.78rem; color: #334155; line-height: 1.4; }}
+    .reason-box {{
+      border-left: 4px solid #b45309;
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+    }}
+    .reason-title {{ font-size: 0.82rem; font-weight: 800; margin-bottom: 4px; }}
+    .reason-box ul {{ margin: 0; padding-left: 18px; font-size: 0.82rem; color: #1e293b; line-height: 1.5; }}
+    .reason-box li {{ margin-bottom: 2px; }}
     .kpi-grid {{
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -811,6 +837,7 @@ def render_html_report(
             <th>종목명</th>
             <th>섹터</th>
             <th>신호</th>
+            <th>판정 사유</th>
             <th>진단 완전성</th>
             <th>최근 ROE</th>
             <th>ROE P_pl</th>

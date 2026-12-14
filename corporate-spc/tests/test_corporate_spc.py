@@ -583,5 +583,8 @@ def test_cli_from_watchlist_loads_watchlist_tickers(tmp_path: Path) -> None:
     assert "제일기획" in text
     assert "삼성카드" in text
     assert "처음 보는 사람을 위한 1분 읽는 법" in text
+    assert "판정 사유" in text
+    assert "reason-box" in text
+
 
 
