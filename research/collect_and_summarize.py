@@ -19,14 +19,16 @@ import io
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 try:
     import requests
@@ -107,6 +109,239 @@ def _normalize_title(text: str) -> str:
     """공백·가운뎃점 변형을 정규화해 키워드 매칭 안정성을 높인다."""
     s = (text or "").replace("·", "ㆍ").replace("•", "ㆍ")
     return re.sub(r"\s+", "", s).lower()
+
+
+_TITLE_NEGATION_TOKENS = ("해지", "철회", "취소", "중단", "처분")
+_TRUST_MATURITY_MARKERS = ("계약기간만료", "기간만료", "만기해지", "취득완료", "목적달성")
+_TRUST_EARLY_TERM_MARKERS = ("중도해지", "조기해지", "기간만료전", "만료전해지")
+_CANCEL_HALT_COMPOUND_TOKENS = (
+    "취득중단",
+    "취득철회",
+    "결정취소",
+    "계약해지",
+    "소각취소",
+    "소각철회",
+    "배당취소",
+    "배당철회",
+    "취득취소",
+    "체결취소",
+)
+_POSITIVE_ACTION_SUBJECTS = ("자기주식", "자사주", "소각", "배당", "신탁", "기업가치제고", "밸류업")
+_CANCEL_WORDS = ("철회", "취소", "중단")
+_NEGATED_EARLY_TERM_RE = re.compile(
+    r"(?:중도해지|조기해지)\s*(?:여부)?\s*[:：]?\s*(?:해당없음|없음|아니오|-)"
+)
+_HARD_NEGATIVE_TITLE_TOKENS = (
+    "유상증자",
+    "전환사채",
+    "신주인수권부사채",
+    "교환사채",
+    "감자결정",
+    "자본감소",
+    "횡령",
+    "배임",
+    "거래정지",
+    "매매거래정지",
+    "상장폐지",
+    "부도",
+    "회생절차",
+    "소송제기",
+    "소송등의제기",
+)
+
+
+def _has_early_termination_marker(raw_context: str) -> bool:
+    """부정 보일러플레이트('중도해지 여부: 해당없음' 등)를 제외한 뒤 중도해지 마커를 판별한다."""
+    stripped = _NEGATED_EARLY_TERM_RE.sub("", raw_context or "")
+    norm_ctx = _normalize_title(stripped)
+    return any(m in norm_ctx for m in _TRUST_EARLY_TERM_MARKERS)
+
+
+def guard_sentiment(
+    sentiment: str,
+    report_nm: str,
+    summary: list[str] | str | None = None,
+    body_text: str = "",
+    is_analyst_report: bool = False,
+) -> tuple[str, str | None]:
+    """공시 제목 우선(title-first) 결정적 감성 가드.
+
+    LLM 오분류나 규칙 기반 오탐으로 해지·취소·희석·리스크 공시가 '호재'로
+    라벨링되는 것을 방지한다. 증권사 리포트(RPT-)는 건드리지 않는다.
+    """
+    cleaned = (sentiment or "").strip()
+    if cleaned not in ALLOWED_SENTIMENTS:
+        cleaned = "주의" if cleaned == "악재" else "중립"
+
+    if is_analyst_report or cleaned != "호재":
+        return cleaned, None
+
+    norm_title = _normalize_title(report_nm)
+    summary_text = " ".join(str(x) for x in summary) if isinstance(summary, list) else str(summary or "")
+    raw_context = f"{body_text or ''} {summary_text}"
+    norm_context = _normalize_title(raw_context)
+
+    # Case A: 자기주식 신탁계약 해지
+    if "신탁계약해지" in norm_title or (("자기주식" in norm_title or "자사주" in norm_title) and "해지" in norm_title):
+        has_maturity = any(m in norm_context for m in _TRUST_MATURITY_MARKERS)
+        has_early = _has_early_termination_marker(raw_context)
+        if has_maturity and not has_early:
+            new_sentiment = "중립"
+            reason = "자기주식 신탁계약 만기해지(호재 불가)"
+        else:
+            new_sentiment = "주의"
+            reason = "자기주식 신탁계약 해지(호재 불가)"
+        print(
+            f"[GUARD] sentiment 보정: 호재 -> {new_sentiment} (사유: {reason}, 공시: {report_nm})",
+            file=sys.stderr,
+        )
+        return new_sentiment, reason
+
+    # Case B1: 호재성 공시의 취소·철회·중단·해지
+    if any(tok in norm_title for tok in _CANCEL_HALT_COMPOUND_TOKENS) or (
+        any(subj in norm_title for subj in _POSITIVE_ACTION_SUBJECTS)
+        and any(w in norm_title for w in _CANCEL_WORDS)
+    ):
+        new_sentiment = "주의"
+        reason = "호재성 결정 취소·철회·중단·해지(호재 불가)"
+        print(
+            f"[GUARD] sentiment 보정: 호재 -> {new_sentiment} (사유: {reason}, 공시: {report_nm})",
+            file=sys.stderr,
+        )
+        return new_sentiment, reason
+
+    # Case B2: 유상증자·CB/BW·감자·법적/재무 리스크
+    if any(tok in norm_title for tok in _HARD_NEGATIVE_TITLE_TOKENS):
+        new_sentiment = "주의"
+        reason = "희석·감자·재무/법적 리스크 공시(호재 불가)"
+        print(
+            f"[GUARD] sentiment 보정: 호재 -> {new_sentiment} (사유: {reason}, 공시: {report_nm})",
+            file=sys.stderr,
+        )
+        return new_sentiment, reason
+
+    # Case B3: 자기주식 처분 (소각 목적 제외)
+    if "자기주식처분" in norm_title and "소각" not in norm_title:
+        new_sentiment = "중립"
+        reason = "자기주식 처분 공시(호재 불가)"
+        print(
+            f"[GUARD] sentiment 보정: 호재 -> {new_sentiment} (사유: {reason}, 공시: {report_nm})",
+            file=sys.stderr,
+        )
+        return new_sentiment, reason
+
+    return cleaned, None
+
+
+class GeminiCircuitOpenError(RuntimeError):
+    """Gemini API 402/401/403 치명 오류 또는 반복 429로 서킷이 열렸을 때 발생한다."""
+
+    def __init__(self, reason: str, status_code: int | None = None) -> None:
+        self.status_code = status_code
+        self.reason = reason
+        super().__init__(reason)
+
+
+class GeminiCircuitBreaker:
+    """실행 단위(per-run) Gemini API 서킷 브레이커."""
+
+    FATAL_STATUS_CODES = frozenset({401, 402, 403})
+
+    def __init__(
+        self,
+        max_429_retries: int = 2,
+        backoff_base: float = 1.0,
+        max_backoff: float = 30.0,
+        sleep_fn: Callable[[float], Any] = time.sleep,
+    ) -> None:
+        self.max_429_retries = max(0, int(max_429_retries))
+        self.backoff_base = float(backoff_base)
+        self.max_backoff = float(max_backoff)
+        self.sleep_fn = sleep_fn
+        self.is_open = False
+        self.open_reason = ""
+        self.open_status_code: int | None = None
+
+    @staticmethod
+    def _extract_http_status(exc: BaseException) -> int | None:
+        numeric_status: int | None = None
+        for candidate in (
+            getattr(exc, "code", None),
+            getattr(exc, "status_code", None),
+            getattr(getattr(exc, "response", None), "status_code", None),
+        ):
+            if isinstance(candidate, int) and 100 <= candidate <= 599:
+                numeric_status = candidate
+                break
+
+        if numeric_status in (401, 402, 403, 429):
+            return numeric_status
+
+        msg = str(exc)
+        # Gemini SDK가 잘못된 API 키에 대해 HTTP 400 + API_KEY_INVALID를 반환하는 경우 포함
+        if re.search(r"PAYMENT_REQUIRED", msg, re.IGNORECASE):
+            return 402
+        if re.search(r"API_KEY_INVALID|UNAUTHENTICATED", msg, re.IGNORECASE):
+            return 401
+        if re.search(r"PERMISSION_DENIED", msg, re.IGNORECASE):
+            return 403
+        if re.search(r"RESOURCE_EXHAUSTED|TOO_MANY_REQUESTS", msg, re.IGNORECASE):
+            return 429
+
+        if numeric_status is not None:
+            return numeric_status
+
+        if re.search(r"\b402\b", msg):
+            return 402
+        if re.search(r"\b429\b", msg):
+            return 429
+        if re.search(r"\b401\b", msg):
+            return 401
+        if re.search(r"\b403\b", msg):
+            return 403
+        return None
+
+    def _trip(self, status_code: int | None, reason: str) -> None:
+        self.is_open = True
+        self.open_status_code = status_code
+        self.open_reason = reason
+        print(f"[CIRCUIT OPEN] Gemini 호출 중단 (status={status_code}): {reason}", file=sys.stderr)
+
+    def call(self, fn: Callable[[], Any]) -> Any:
+        if self.is_open:
+            raise GeminiCircuitOpenError(
+                self.open_reason or "Gemini 서킷이 이미 열려 있습니다.",
+                status_code=self.open_status_code,
+            )
+
+        attempt = 0
+        while True:
+            try:
+                return fn()
+            except GeminiCircuitOpenError:
+                raise
+            except Exception as exc:
+                status = self._extract_http_status(exc)
+                if status in self.FATAL_STATUS_CODES:
+                    reason = f"Gemini 치명적 오류 (HTTP {status}): {exc}"
+                    self._trip(status, reason)
+                    raise GeminiCircuitOpenError(reason, status_code=status) from exc
+                if status == 429:
+                    if attempt < self.max_429_retries:
+                        delay = min(self.backoff_base * (2**attempt), self.max_backoff)
+                        print(
+                            f"[WARN] Gemini 429 수신 ({attempt + 1}/{self.max_429_retries} 재시도, "
+                            f"{delay:.1f}s 대기): {exc}",
+                            file=sys.stderr,
+                        )
+                        if delay > 0:
+                            self.sleep_fn(delay)
+                        attempt += 1
+                        continue
+                    reason = f"Gemini 429 반복 초과 ({self.max_429_retries + 1}회 시도 실패): {exc}"
+                    self._trip(429, reason)
+                    raise GeminiCircuitOpenError(reason, status_code=429) from exc
+                raise
 
 
 def is_target_disclosure(report_nm: str) -> bool:
@@ -296,15 +531,16 @@ def fetch_dart_document_text(api_key: str, rcept_no: str, timeout: int = 30) -> 
         return ""
 
 
-def normalize_llm_result(raw: dict[str, Any], report_nm: str, source_hint: str = "") -> dict[str, Any]:
+def normalize_llm_result(
+    raw: dict[str, Any],
+    report_nm: str,
+    source_hint: str = "",
+    body_text: str = "",
+) -> dict[str, Any]:
     """LLM 응답을 고정 스키마(category, sentiment, summary 3줄 배열)로 정규화한다."""
     category = str(raw.get("category") or "").strip()
     if category not in ALLOWED_CATEGORIES:
         category = infer_category(report_nm, source_hint)
-
-    sentiment = str(raw.get("sentiment") or "").strip()
-    if sentiment not in ALLOWED_SENTIMENTS:
-        sentiment = "중립"
 
     raw_summary = raw.get("summary")
     lines: list[str] = []
@@ -317,6 +553,15 @@ def normalize_llm_result(raw: dict[str, Any], report_nm: str, source_hint: str =
         lines = list(FALLBACK_SUMMARY)
     else:
         lines = lines[:3]
+
+    sentiment = str(raw.get("sentiment") or "").strip()
+    sentiment, _ = guard_sentiment(
+        sentiment,
+        report_nm=report_nm,
+        summary=lines,
+        body_text=body_text,
+        is_analyst_report=False,
+    )
 
     return {
         "category": category,
@@ -430,6 +675,7 @@ def summarize_rule_based(
 
     flat = _compact_spaces(raw)
     norm_title = _normalize_title(report_nm)
+    has_title_negation = any(tok in norm_title for tok in _TITLE_NEGATION_TOKENS)
     lines: list[str] = []
 
     # 1) 현금·현물배당 결정
@@ -452,7 +698,10 @@ def summarize_rule_based(
             prefix = f"{div_type} " if div_type else ""
             lines.append(f"{prefix}1주당 배당금 " + " · ".join(parts) + " 결정")
             dps_num = _parse_float(dps_common or dps_pref) or 0.0
-            sentiment = "호재" if dps_num > 0 else "주의"
+            if not has_title_negation:
+                sentiment = "호재" if dps_num > 0 else "주의"
+            else:
+                sentiment = "주의"
         if total_amt:
             lines.append(f"배당금 총액 {_format_krw_amount(total_amt)} 규모")
         date_parts = []
@@ -482,7 +731,7 @@ def summarize_rule_based(
             lines.append(f"소각 예정금액 {_format_krw_amount(burn_amt)}" + (f" ({method})" if method else ""))
         if burn_dt:
             lines.append(f"소각 예정일 {burn_dt} — 발행주식수 축소로 주당가치 제고")
-        if lines:
+        if lines and not has_title_negation:
             sentiment = "호재"
 
     # 3) 자기주식 취득/신탁계약/취득결과
@@ -509,8 +758,13 @@ def summarize_rule_based(
             lines.append(f"진행 기간: {_compact_spaces(period_m.group(1))} ~ {_compact_spaces(period_m.group(2))}")
         if purpose and len(lines) < 3:
             lines.append(f"목적: {purpose[:80]}")
-        if ("취득" in norm_title or "신탁" in norm_title) and "임직원" not in (purpose or ""):
+        if ("취득" in norm_title or "신탁" in norm_title) and not has_title_negation and "임직원" not in (purpose or ""):
             sentiment = "호재" if ("소각" in flat or "주주가치" in flat or "이익소각" in flat) else "중립"
+        elif "신탁계약해지" in norm_title or (("자기주식" in norm_title or "자사주" in norm_title) and "해지" in norm_title):
+            norm_ctx = _normalize_title(raw)
+            has_maturity = any(m in norm_ctx for m in _TRUST_MATURITY_MARKERS)
+            has_early = _has_early_termination_marker(raw)
+            sentiment = "중립" if (has_maturity and not has_early) else "주의"
 
     # 4) 기업가치 제고 계획 / 밸류업
     elif "기업가치제고" in norm_title or "밸류업" in norm_title:
@@ -524,7 +778,7 @@ def summarize_rule_based(
                 lines.append(sent)
         if high_div and len(lines) < 3:
             lines.append(f"조특법 고배당기업 해당 여부: {high_div}")
-        if any(k in flat for k in ("50%", "상향", "확대", "소각", "TSR")):
+        if any(k in flat for k in ("50%", "상향", "확대", "소각", "TSR")) and not has_title_negation:
             sentiment = "호재"
 
     # 5) 기업설명회(IR) 개최
@@ -600,10 +854,19 @@ def summarize_rule_based(
     if not lines:
         lines = [f"{report_nm} 공시가 접수되었습니다. 세부 수치 및 원문은 아래 링크에서 확인하세요."]
 
+    final_lines = lines[:3]
+    sentiment, _ = guard_sentiment(
+        sentiment,
+        report_nm=report_nm,
+        summary=final_lines,
+        body_text=raw,
+        is_analyst_report=False,
+    )
+
     return {
         "category": category,
         "sentiment": sentiment,
-        "summary": lines[:3],
+        "summary": final_lines,
     }
 
 
@@ -615,26 +878,46 @@ def summarize_with_gemini(
     source_hint: str = "",
     api_key: str | None = None,
     model_name: str | None = None,
+    breaker: GeminiCircuitBreaker | None = None,
+    client: Any = None,
 ) -> dict[str, Any]:
     """google-genai SDK로 공시·IR을 JSON 스키마(category, sentiment, summary)로 요약한다.
 
-    GEMINI_API_KEY가 없거나 API 호출이 실패해도 중단되지 않고,
-    원문이 있으면 규칙 기반 3줄 요약을, 원문도 없으면 안내 폴백을 반환한다.
+    GEMINI_API_KEY가 없거나 일반 API 오류가 나면 규칙 기반 폴백을 반환한다.
+    단, 402/401/403 또는 반복 429로 서킷이 열리면 GeminiCircuitOpenError를 상위로 전파한다.
     """
     key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
     model = (model_name or os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)).strip() or DEFAULT_GEMINI_MODEL
 
     fallback = summarize_rule_based(report_nm=report_nm, body_text=body_text, source_hint=source_hint)
 
-    if not key:
-        return fallback
+    active_client = client
+    gen_config: Any = {"response_mime_type": "application/json", "temperature": 0.2}
 
-    try:
-        from google import genai
-        from google.genai import types
-    except ImportError:
-        print("[WARN] google-genai 패키지가 없어 규칙 기반 요약을 저장합니다.", file=sys.stderr)
-        return fallback
+    if active_client is None:
+        if not key:
+            return fallback
+        try:
+            from google import genai
+            from google.genai import types
+        except ImportError:
+            print("[WARN] google-genai 패키지가 없어 규칙 기반 요약을 저장합니다.", file=sys.stderr)
+            return fallback
+        active_client = genai.Client(api_key=key)
+        gen_config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.2,
+        )
+    else:
+        try:
+            from google.genai import types
+
+            gen_config = types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.2,
+            )
+        except ImportError:
+            pass
 
     excerpt = (body_text or "").strip()[:MAX_DOC_CHARS]
     prompt = (
@@ -646,7 +929,11 @@ def summarize_with_gemini(
         '  "summary": ["핵심 1줄", "핵심 2줄", "핵심 3줄"]\n'
         "}\n"
         "- summary는 한국어 3줄 배열로, 배당금·시가배당률·자사주 매입/소각·실적 변화·주주환원 관점을 간결히 정리하라.\n"
-        "- 원문 발췌가 비어 있으면 제목 기준으로 확인 가능한 사실만 간결히 정리하고 원문 확인을 안내하라.\n\n"
+        "- 원문 발췌가 비어 있으면 제목 기준으로 확인 가능한 사실만 간결히 정리하고 원문 확인을 안내하라.\n"
+        "- [sentiment 분류 규칙 — 반드시 준수]\n"
+        '  1) 자기주식 신탁계약 해지/중단/철회/취소, 자기주식 처분, 유상증자, 전환사채(CB)/신주인수권부사채(BW) 발행, 감자, 소송/횡령/배임/거래정지/상장폐지는 절대 "호재"로 분류하지 마라 ("주의" 또는 만기해지 시 "중립").\n'
+        '  2) 반례: "주요사항보고서(자기주식취득신탁계약해지결정)" -> 중도해지 시 "주의", 계약기간 만료 해지 시 "중립" (절대 "호재" 불가).\n'
+        '  3) 진짜 호재("자기주식취득결정", "자기주식취득신탁계약체결결정", "주식소각결정", "현금ㆍ현물배당결정" 및 배당 증액)는 "호재"로 분류하라.\n\n'
         f"[종목명] {stock_name}\n"
         f"[일자] {rcept_dt}\n"
         f"[공시/자료명] {report_nm}\n"
@@ -654,15 +941,15 @@ def summarize_with_gemini(
         f"[원문 발췌]\n{excerpt if excerpt else '(원문 발췌 없음 - 제목 기준 요약)'}"
     )
 
+    active_breaker = breaker if breaker is not None else GeminiCircuitBreaker()
+
     try:
-        client = genai.Client(api_key=key)
-        response = client.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.2,
-            ),
+        response = active_breaker.call(
+            lambda: active_client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=gen_config,
+            )
         )
         raw_text = (getattr(response, "text", None) or "").strip()
         if not raw_text:
@@ -670,7 +957,9 @@ def summarize_with_gemini(
         parsed = json.loads(raw_text)
         if not isinstance(parsed, dict):
             return fallback
-        return normalize_llm_result(parsed, report_nm, source_hint)
+        return normalize_llm_result(parsed, report_nm, source_hint, body_text=body_text)
+    except GeminiCircuitOpenError:
+        raise
     except Exception as exc:
         print(f"[WARN] Gemini 요약 실패 ({stock_name} / {report_nm}): {exc}", file=sys.stderr)
         return fallback
@@ -690,15 +979,18 @@ def load_existing_research(path: Path) -> dict[str, Any]:
     try:
         with path.open("r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, dict) and isinstance(data.get("items"), list):
-            return data
     except Exception as exc:
-        print(f"[WARN] 기존 research.json 읽기 실패, 새로 초기화합니다: {exc}", file=sys.stderr)
-    return {"updated_at": "", "items": []}
+        raise ValueError(f"기존 research.json 파싱 실패 ({path}): {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ValueError(f"기존 research.json 스키마 오류 ({path}): dict with list 'items' 필요")
+    return data
 
 
 def sanitize_item(item: dict[str, Any]) -> dict[str, Any]:
     """고정 스키마 필드만 유지하고 개인 자산 관련 키가 절대 남지 않도록 정제한다."""
+    rcept_no = str(item.get("rcept_no") or "").strip()
+    report_nm = str(item.get("report_nm") or "").strip()
+
     summary = item.get("summary")
     if not isinstance(summary, list) or not summary:
         summary = list(FALLBACK_SUMMARY)
@@ -707,18 +999,23 @@ def sanitize_item(item: dict[str, Any]) -> dict[str, Any]:
 
     category = str(item.get("category") or "기타")
     if category not in ALLOWED_CATEGORIES:
-        category = infer_category(str(item.get("report_nm") or ""))
+        category = infer_category(report_nm)
 
     sentiment = str(item.get("sentiment") or "중립")
-    if sentiment not in ALLOWED_SENTIMENTS:
-        sentiment = "중립"
+    sentiment, _ = guard_sentiment(
+        sentiment,
+        report_nm=report_nm,
+        summary=summary,
+        body_text="",
+        is_analyst_report=rcept_no.startswith("RPT-"),
+    )
 
     cleaned = {
-        "rcept_no": str(item.get("rcept_no") or "").strip(),
+        "rcept_no": rcept_no,
         "stock_name": str(item.get("stock_name") or "").strip(),
         "stock_code": str(item.get("stock_code") or "").strip(),
         "rcept_dt": format_rcept_dt(str(item.get("rcept_dt") or "")),
-        "report_nm": str(item.get("report_nm") or "").strip(),
+        "report_nm": report_nm,
         "category": category,
         "sentiment": sentiment,
         "summary": summary,
@@ -758,15 +1055,90 @@ def merge_and_trim_items(
     return sorted_items[:max_items], added_count
 
 
-def save_research(path: Path, items: list[dict[str, Any]], updated_at: str | None = None) -> dict[str, Any]:
+def _atomic_write_json(
+    path: Path,
+    payload: Any,
+    validator: Callable[[Any], None] | None = None,
+) -> None:
+    """임시 파일에 기록·fsync·재파싱 검증 후 os.replace로 원자적으로 교체한다."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+
+    tmp_path: Path | None = None
+    tmp_file = None
+    try:
+        tmp_file = tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        )
+        tmp_path = Path(tmp_file.name)
+        json.dump(payload, tmp_file, ensure_ascii=False, indent=2, allow_nan=False)
+        tmp_file.write("\n")
+        tmp_file.flush()
+        os.fsync(tmp_file.fileno())
+        tmp_file.close()
+        tmp_file = None
+
+        parsed = json.loads(tmp_path.read_text(encoding="utf-8"))
+        if validator is not None:
+            validator(parsed)
+
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_file is not None:
+            try:
+                tmp_file.close()
+            except Exception:
+                pass
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def _validate_research_payload(data: Any) -> None:
+    if not isinstance(data, dict):
+        raise ValueError("research.json 루트는 객체(dict)여야 합니다.")
+    updated_at = data.get("updated_at")
+    if not isinstance(updated_at, str) or not updated_at.strip():
+        raise ValueError("research.json updated_at이 비어 있습니다.")
+    items = data.get("items")
+    if not isinstance(items, list):
+        raise ValueError("research.json items는 배열(list)이어야 합니다.")
+    for idx, it in enumerate(items):
+        if not isinstance(it, dict):
+            raise ValueError(f"research.json items[{idx}]가 객체가 아닙니다.")
+        leaked = FORBIDDEN_PERSONAL_KEYS.intersection(it.keys())
+        if leaked:
+            raise ValueError(f"research.json items[{idx}]에 금지 키 포함: {sorted(leaked)}")
+
+
+def save_research(
+    path: Path,
+    items: list[dict[str, Any]],
+    updated_at: str | None = None,
+    allow_empty: bool = False,
+) -> dict[str, Any]:
+    cleaned_items = [sanitize_item(it) for it in items]
+    if not cleaned_items and not allow_empty and path.exists():
+        existing_data = load_existing_research(path)
+        if existing_data.get("items"):
+            raise ValueError(
+                f"기존 비어 있지 않은 {path} 파일을 빈 items로 덮어쓸 수 없습니다 (allow_empty=True 필요)."
+            )
+
     payload = {
         "updated_at": updated_at or datetime.now(KST).isoformat(timespec="seconds"),
-        "items": [sanitize_item(it) for it in items],
+        "items": cleaned_items,
     }
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    _atomic_write_json(path, payload, validator=_validate_research_payload)
     return payload
 
 
@@ -796,6 +1168,7 @@ def collect_from_bundle(
     existing_ids: set[str],
     all_bundle_stocks: bool = False,
     sleep_sec: float = 0.0,
+    breaker: GeminiCircuitBreaker | None = None,
 ) -> list[dict[str, Any]]:
     """기존 Colab/Drive 수집 번들에서 신규 공시·IR만 추출해 3줄 요약한다.
 
@@ -854,6 +1227,7 @@ def collect_from_bundle(
                 rcept_dt=doc_date,
                 body_text=body_text,
                 source_hint=source_type or ("DART 공시" if is_dart else "기업 IR 자료"),
+                breaker=breaker,
             )
             new_items.append(
                 {
@@ -880,6 +1254,7 @@ def collect_from_dart(
     existing_ids: set[str],
     lookback_days: int = LOOKBACK_DAYS,
     sleep_sec: float = 0.0,
+    breaker: GeminiCircuitBreaker | None = None,
 ) -> list[dict[str, Any]]:
     """OpenDART API에서 최근 lookback_days일 공시를 수집·필터링·요약한다."""
     now_kst = datetime.now(KST)
@@ -918,6 +1293,7 @@ def collect_from_dart(
                 rcept_dt=rcept_dt,
                 body_text=body_text,
                 source_hint="DART 공시",
+                breaker=breaker,
             )
             new_items.append(
                 {
@@ -1214,8 +1590,12 @@ def select_watchlist_from_screener(
     raise ValueError(f"지원하지 않는 스크리닝 결과 형식입니다 (.html 또는 .csv 필요): {resolved}")
 
 
+def _validate_watchlist_payload(data: Any) -> None:
+    if not isinstance(data, list):
+        raise ValueError("watchlist.json은 배열 형식이어야 합니다.")
+
+
 def save_watchlist(path: Path, watchlist: list[dict[str, str]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     clean_rows = [
         {
             "name": str(w["name"]).strip(),
@@ -1225,9 +1605,7 @@ def save_watchlist(path: Path, watchlist: list[dict[str, str]]) -> None:
         }
         for w in watchlist
     ]
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(clean_rows, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    _atomic_write_json(path, clean_rows, validator=_validate_watchlist_payload)
 
 
 NAVER_INTEGRATION_URL = "https://m.stock.naver.com/api/stock/{stock_code}/integration"
@@ -1522,37 +1900,47 @@ def main(argv: list[str] | None = None) -> int:
     existing_ids = {str(it.get("rcept_no") or "") for it in existing_items if it.get("rcept_no")}
 
     new_items: list[dict[str, Any]] = []
+    breaker = GeminiCircuitBreaker()
 
-    if args.bundle is not None:
-        if not args.bundle.exists():
-            print(f"[ERROR] 번들 파일을 찾을 수 없습니다: {args.bundle}", file=sys.stderr)
-            return 1
-        new_items.extend(
-            collect_from_bundle(
-                bundle_path=args.bundle,
-                watchlist=watchlist,
-                existing_ids=existing_ids,
-                all_bundle_stocks=args.all_bundle_stocks,
-                sleep_sec=args.sleep,
+    try:
+        if args.bundle is not None:
+            if not args.bundle.exists():
+                print(f"[ERROR] 번들 파일을 찾을 수 없습니다: {args.bundle}", file=sys.stderr)
+                return 1
+            new_items.extend(
+                collect_from_bundle(
+                    bundle_path=args.bundle,
+                    watchlist=watchlist,
+                    existing_ids=existing_ids,
+                    all_bundle_stocks=args.all_bundle_stocks,
+                    sleep_sec=args.sleep,
+                    breaker=breaker,
+                )
             )
+        elif not args.reports_only:
+            dart_api_key = os.environ.get("DART_API_KEY", "").strip()
+            if not dart_api_key:
+                print(
+                    "[ERROR] DART_API_KEY 환경변수가 설정되어 있지 않습니다. (--mock, --bundle, 또는 --reports-only 사용 가능)",
+                    file=sys.stderr,
+                )
+                return 1
+            new_items.extend(
+                collect_from_dart(
+                    api_key=dart_api_key,
+                    watchlist=watchlist,
+                    existing_ids=existing_ids,
+                    lookback_days=LOOKBACK_DAYS,
+                    sleep_sec=args.sleep,
+                    breaker=breaker,
+                )
+            )
+    except GeminiCircuitOpenError as exc:
+        print(
+            f"[FATAL] Gemini 서킷 오픈으로 안전 중단 — 기존 출력 파일 보존: {exc}",
+            file=sys.stderr,
         )
-    elif not args.reports_only:
-        dart_api_key = os.environ.get("DART_API_KEY", "").strip()
-        if not dart_api_key:
-            print(
-                "[ERROR] DART_API_KEY 환경변수가 설정되어 있지 않습니다. (--mock, --bundle, 또는 --reports-only 사용 가능)",
-                file=sys.stderr,
-            )
-            return 1
-        new_items.extend(
-            collect_from_dart(
-                api_key=dart_api_key,
-                watchlist=watchlist,
-                existing_ids=existing_ids,
-                lookback_days=LOOKBACK_DAYS,
-                sleep_sec=args.sleep,
-            )
-        )
+        return 2
 
     if not args.no_reports:
         current_ids = existing_ids | {str(it.get("rcept_no") or "") for it in new_items if it.get("rcept_no")}
@@ -1566,9 +1954,13 @@ def main(argv: list[str] | None = None) -> int:
 
     merged_items, added_count = merge_and_trim_items(existing_items, new_items, max_items=MAX_ITEMS)
 
-    # 신규 항목이 있거나 노이즈 정제가 발생했거나 출력 파일이 아직 없을 때만 저장해 빈 커밋을 방지한다.
-    if added_count > 0 or pruned_count > 0 or not args.output.exists():
-        save_research(args.output, merged_items)
+    # 신규 항목이 있거나 노이즈 정제/기존 항목 보정이 발생했거나 출력 파일이 아직 없을 때만 저장해 빈 커밋을 방지한다.
+    if added_count > 0 or pruned_count > 0 or merged_items != raw_existing_items or not args.output.exists():
+        try:
+            save_research(args.output, merged_items)
+        except ValueError as exc:
+            print(f"[ERROR] research.json 저장 실패: {exc}", file=sys.stderr)
+            return 1
         print(
             f"[OK] 신규 {added_count}건 추가 · 노이즈 {pruned_count}건 제거 (총 {len(merged_items)}건) -> {args.output}"
         )

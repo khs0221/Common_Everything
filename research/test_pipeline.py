@@ -446,6 +446,383 @@ class TestPipeline(unittest.TestCase):
         self.assertEqual(len(kept), 2)
         self.assertEqual([k["rcept_no"] for k in kept], ["20261029000333", "RPT-97175"])
 
+    def test_snt_motive_trust_termination_regression(self) -> None:
+        report_nm = "주요사항보고서(자기주식취득신탁계약해지결정)"
+        body_early = (
+            "1. 해지예정금액(원) 20,000,000,000 2. 계약체결목적 주주가치 제고 및 소각 "
+            "3. 해지사유 중도해지 결정"
+        )
+        # 1) Rule-based must NOT output 호재 (even with 주주가치/소각 in body)
+        res_rb = cs.summarize_rule_based(report_nm, body_text=body_early)
+        self.assertEqual(res_rb["sentiment"], "주의")
+
+        # 2) Mocked LLM returning 호재 must be downgraded to 주의
+        fake_client = mock.MagicMock()
+        fake_resp = mock.MagicMock()
+        fake_resp.text = json.dumps(
+            {
+                "category": "자사주",
+                "sentiment": "호재",
+                "summary": ["SNT모티브 자기주식 취득 신탁계약 해지 결정", "중도해지 진행", "원문 확인 필요"],
+            },
+            ensure_ascii=False,
+        )
+        fake_client.models.generate_content.return_value = fake_resp
+        res_llm = cs.summarize_with_gemini(
+            stock_name="SNT모티브",
+            report_nm=report_nm,
+            rcept_dt="2026-12-10",
+            body_text=body_early,
+            client=fake_client,
+        )
+        self.assertEqual(res_llm["sentiment"], "주의")
+
+        # 3) sanitize_item heals existing corrupted 호재 item
+        healed = cs.sanitize_item(
+            {
+                "rcept_no": "20261210000123",
+                "stock_name": "SNT모티브",
+                "stock_code": "064960",
+                "rcept_dt": "2026-12-10",
+                "report_nm": report_nm,
+                "category": "자사주",
+                "sentiment": "호재",
+                "summary": ["자기주식 신탁계약 해지 결정"],
+                "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261210000123",
+            }
+        )
+        self.assertEqual(healed["sentiment"], "주의")
+        self.assertEqual(len(healed), 9)
+
+    def test_trust_termination_maturity_is_neutral_not_positive(self) -> None:
+        report_nm = "주요사항보고서(자기주식취득신탁계약해지결정)"
+        body_maturity = "해지사유: 계약기간 만료에 따른 신탁계약 해지 (취득완료)"
+
+        sent, reason = cs.guard_sentiment("호재", report_nm, summary=["계약기간 만료 해지"], body_text=body_maturity)
+        self.assertEqual(sent, "중립")
+        self.assertIsNotNone(reason)
+
+        res_rb = cs.summarize_rule_based(report_nm, body_text=body_maturity)
+        self.assertEqual(res_rb["sentiment"], "중립")
+
+        fake_client = mock.MagicMock()
+        fake_resp = mock.MagicMock()
+        fake_resp.text = json.dumps(
+            {"category": "자사주", "sentiment": "호재", "summary": ["계약기간 만료에 따른 해지"]},
+            ensure_ascii=False,
+        )
+        fake_client.models.generate_content.return_value = fake_resp
+        res_llm = cs.summarize_with_gemini(
+            stock_name="테스트기업",
+            report_nm=report_nm,
+            rcept_dt="2026-12-10",
+            body_text=body_maturity,
+            client=fake_client,
+        )
+        self.assertEqual(res_llm["sentiment"], "중립")
+
+    def test_genuine_positives_and_analyst_reports_not_downgraded(self) -> None:
+        boilerplate = "본 공시는 감자 또는 중도해지 가능성 등 일반 유의사항을 포함합니다."
+        for title in (
+            "주요사항보고서(자기주식취득결정)",
+            "주식소각 결정",
+            "현금ㆍ현물배당 결정",
+            "주요사항보고서(자기주식취득신탁계약체결결정)",
+        ):
+            sent, reason = cs.guard_sentiment("호재", title, summary=["주주환원 확대"], body_text=boilerplate)
+            self.assertEqual(sent, "호재", msg=f"False negative on {title}")
+            self.assertIsNone(reason)
+
+        # Analyst report (RPT-) mentioning 유상증자 우려 해소 must stay 호재
+        rpt_item = cs.sanitize_item(
+            {
+                "rcept_no": "RPT-88888",
+                "stock_name": "테스트금융",
+                "stock_code": "105560",
+                "rcept_dt": "2026-12-10",
+                "report_nm": "[한국투자증권] 유상증자 우려 해소 및 배당 상향",
+                "category": "IR",
+                "sentiment": "호재",
+                "summary": ["투자의견 Buy · 목표주가 120,000원"],
+                "url": "https://m.stock.naver.com/domestic/stock/105560/research/88888",
+            }
+        )
+        self.assertEqual(rpt_item["sentiment"], "호재")
+
+    def test_gemini_402_circuit_breaker_fail_fast_preserves_output(self) -> None:
+        class Fake402Error(Exception):
+            code = 402
+
+        fake_client = mock.MagicMock()
+        fake_client.models.generate_content.side_effect = Fake402Error("402 PAYMENT_REQUIRED")
+        breaker = cs.GeminiCircuitBreaker(max_429_retries=2, backoff_base=0.0)
+
+        with self.assertRaises(cs.GeminiCircuitOpenError) as ctx:
+            cs.summarize_with_gemini(
+                stock_name="삼성전자",
+                report_nm="현금ㆍ현물배당결정",
+                rcept_dt="2026-12-10",
+                body_text="원문",
+                breaker=breaker,
+                client=fake_client,
+            )
+        self.assertEqual(ctx.exception.status_code, 402)
+        self.assertTrue(breaker.is_open)
+        self.assertEqual(fake_client.models.generate_content.call_count, 1)
+
+        # End-to-end main(): existing research.json must remain byte-for-byte untouched
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            watchlist_path = tmp_dir / "watchlist.json"
+            watchlist_path.write_text(
+                json.dumps([{"name": "삼성전자", "stock_code": "005930", "dart_stock_code": "005930", "sector": "IT"}]),
+                encoding="utf-8",
+            )
+            out_path = tmp_dir / "research.json"
+            original_bytes = json.dumps(
+                {
+                    "updated_at": "2026-12-09T09:00:00+09:00",
+                    "items": [
+                        {
+                            "rcept_no": "20261209000001",
+                            "stock_name": "삼성전자",
+                            "stock_code": "005930",
+                            "rcept_dt": "2026-12-09",
+                            "report_nm": "현금ㆍ현물배당결정",
+                            "category": "배당",
+                            "sentiment": "호재",
+                            "summary": ["기존 항목 유지 확인"],
+                            "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261209000001",
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+            out_path.write_bytes(original_bytes)
+
+            bundle_path = tmp_dir / "bundle.json"
+            bundle_path.write_text(
+                json.dumps(
+                    {
+                        "005930": {
+                            "ticker": "005930",
+                            "name": "삼성전자",
+                            "docs": [
+                                {
+                                    "source_type": "DART공시",
+                                    "date": "2026-12-10",
+                                    "title": "현금ㆍ현물배당결정",
+                                    "ref": "20261210000999",
+                                    "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261210000999",
+                                    "text": "신규 배당 공시",
+                                }
+                            ],
+                        }
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(
+                cs,
+                "summarize_with_gemini",
+                side_effect=cs.GeminiCircuitOpenError("HTTP 402 PAYMENT_REQUIRED", status_code=402),
+            ):
+                rc = cs.main(
+                    [
+                        "--watchlist",
+                        str(watchlist_path),
+                        "--output",
+                        str(out_path),
+                        "--bundle",
+                        str(bundle_path),
+                        "--no-reports",
+                        "--sleep",
+                        "0",
+                    ]
+                )
+
+            self.assertEqual(rc, 2)
+            self.assertEqual(out_path.read_bytes(), original_bytes)
+
+    def test_gemini_429_retries_then_opens_circuit_and_preserves_output(self) -> None:
+        class Fake429Error(Exception):
+            status_code = 429
+
+        fake_client = mock.MagicMock()
+        fake_client.models.generate_content.side_effect = Fake429Error("429 RESOURCE_EXHAUSTED")
+        sleeps: list[float] = []
+        breaker = cs.GeminiCircuitBreaker(max_429_retries=2, backoff_base=0.0, sleep_fn=sleeps.append)
+
+        with self.assertRaises(cs.GeminiCircuitOpenError) as ctx:
+            cs.summarize_with_gemini(
+                stock_name="삼성전자",
+                report_nm="주식소각결정",
+                rcept_dt="2026-12-10",
+                body_text="원문",
+                breaker=breaker,
+                client=fake_client,
+            )
+        self.assertEqual(ctx.exception.status_code, 429)
+        self.assertTrue(breaker.is_open)
+        self.assertEqual(fake_client.models.generate_content.call_count, 3)
+
+        # Subsequent call on same open breaker fails immediately without invoking client again
+        with self.assertRaises(cs.GeminiCircuitOpenError):
+            cs.summarize_with_gemini(
+                stock_name="삼성전자",
+                report_nm="주식소각결정",
+                rcept_dt="2026-12-10",
+                body_text="원문",
+                breaker=breaker,
+                client=fake_client,
+            )
+        self.assertEqual(fake_client.models.generate_content.call_count, 3)
+
+        # End-to-end main(): 429 circuit open leaves existing research.json byte-for-byte untouched
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            watchlist_path = tmp_dir / "watchlist.json"
+            watchlist_path.write_text(
+                json.dumps([{"name": "삼성전자", "stock_code": "005930", "dart_stock_code": "005930", "sector": "IT"}]),
+                encoding="utf-8",
+            )
+            out_path = tmp_dir / "research.json"
+            original_bytes = json.dumps(
+                {"updated_at": "2026-12-09T09:00:00+09:00", "items": [{"rcept_no": "20261209000001"}]},
+                ensure_ascii=False,
+            ).encode("utf-8")
+            out_path.write_bytes(original_bytes)
+
+            bundle_path = tmp_dir / "bundle.json"
+            bundle_path.write_text(
+                json.dumps(
+                    {
+                        "005930": {
+                            "ticker": "005930",
+                            "name": "삼성전자",
+                            "docs": [
+                                {
+                                    "source_type": "DART공시",
+                                    "date": "2026-12-10",
+                                    "title": "주식소각결정",
+                                    "ref": "20261210000888",
+                                    "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261210000888",
+                                    "text": "신규 소각 공시",
+                                }
+                            ],
+                        }
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(
+                cs,
+                "summarize_with_gemini",
+                side_effect=cs.GeminiCircuitOpenError("HTTP 429 exhausted", status_code=429),
+            ):
+                rc = cs.main(
+                    [
+                        "--watchlist",
+                        str(watchlist_path),
+                        "--output",
+                        str(out_path),
+                        "--bundle",
+                        str(bundle_path),
+                        "--no-reports",
+                        "--sleep",
+                        "0",
+                    ]
+                )
+            self.assertEqual(rc, 2)
+            self.assertEqual(out_path.read_bytes(), original_bytes)
+
+    def test_atomic_write_mid_failure_and_empty_overwrite_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            out_path = tmp_dir / "research.json"
+            sample_item = {
+                "rcept_no": "20261209000001",
+                "stock_name": "삼성화재",
+                "stock_code": "000810",
+                "rcept_dt": "2026-12-09",
+                "report_nm": "현금ㆍ현물배당 결정",
+                "category": "배당",
+                "sentiment": "호재",
+                "summary": ["1주당 배당금 결정"],
+                "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261209000001",
+            }
+            cs.save_research(out_path, [sample_item], updated_at="2026-12-09T09:00:00+09:00")
+            original_bytes = out_path.read_bytes()
+
+            # 1) Simulated mid-write failure leaves existing file untouched and cleans up temp file
+            with mock.patch.object(cs.json, "dump", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    cs.save_research(out_path, [sample_item], updated_at="2026-12-10T09:00:00+09:00")
+
+            self.assertEqual(out_path.read_bytes(), original_bytes)
+            leftover_tmps = list(tmp_dir.glob("*.tmp"))
+            self.assertEqual(leftover_tmps, [])
+
+            # 2) Empty-overwrite guard refuses wiping non-empty file unless allow_empty=True
+            with self.assertRaises(ValueError):
+                cs.save_research(out_path, [], updated_at="2026-12-10T09:00:00+09:00")
+            self.assertEqual(out_path.read_bytes(), original_bytes)
+
+            cs.save_research(out_path, [], updated_at="2026-12-10T09:00:00+09:00", allow_empty=True)
+            self.assertEqual(json.loads(out_path.read_text(encoding="utf-8"))["items"], [])
+
+            # 3) Corrupt existing research.json raises ValueError instead of silently wiping
+            out_path.write_text("{corrupt json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                cs.load_existing_research(out_path)
+
+    def test_gemini_400_api_key_invalid_triggers_fail_fast_circuit_open(self) -> None:
+        class Fake400InvalidKeyError(Exception):
+            code = 400
+
+        fake_client = mock.MagicMock()
+        fake_client.models.generate_content.side_effect = Fake400InvalidKeyError(
+            "400 INVALID_ARGUMENT: API_KEY_INVALID"
+        )
+        breaker = cs.GeminiCircuitBreaker(max_429_retries=2, backoff_base=0.0)
+
+        with self.assertRaises(cs.GeminiCircuitOpenError) as ctx:
+            cs.summarize_with_gemini(
+                stock_name="삼성전자",
+                report_nm="현금ㆍ현물배당결정",
+                rcept_dt="2026-12-10",
+                body_text="원문",
+                breaker=breaker,
+                client=fake_client,
+            )
+        self.assertEqual(ctx.exception.status_code, 401)
+        self.assertTrue(breaker.is_open)
+        self.assertEqual(fake_client.models.generate_content.call_count, 1)
+
+    def test_negated_early_term_boilerplate_and_valueup_cancellation(self) -> None:
+        # '중도해지 여부: 해당없음' + '계약기간 만료' -> 중립 (not 주의)
+        report_nm = "주요사항보고서(자기주식취득신탁계약해지결정)"
+        body = "1. 해지사유: 계약기간 만료에 따른 해지 2. 중도해지 여부: 해당없음"
+        sent, _ = cs.guard_sentiment("호재", report_nm, body_text=body)
+        self.assertEqual(sent, "중립")
+        res_rb = cs.summarize_rule_based(report_nm, body_text=body)
+        self.assertEqual(res_rb["sentiment"], "중립")
+
+        # 기업가치 제고 계획 철회 -> 주의 (not 호재 even if body mentions TSR/50%)
+        val_title = "기업가치 제고 계획 철회"
+        val_body = "기존 TSR 50% 확대 목표를 철회합니다."
+        sent_val, _ = cs.guard_sentiment("호재", val_title, body_text=val_body)
+        self.assertEqual(sent_val, "주의")
+        res_val = cs.summarize_rule_based(val_title, body_text=val_body)
+        self.assertNotEqual(res_val["sentiment"], "호재")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+

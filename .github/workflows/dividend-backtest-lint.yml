@@ -2,14 +2,9 @@ name: dividend-backtest-lint
 
 on:
   pull_request:
-    paths:
-      - "dividend-backtest/**"
-      - ".github/workflows/dividend-backtest-lint.yml"
   push:
     branches:
       - main
-    paths:
-      - "dividend-backtest/**"
 
 jobs:
   lint:
@@ -19,7 +14,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install pyflakes
-        run: pip install pyflakes
-      - name: Run notebook pyflakes & PII check
-        run: python dividend-backtest/tools/check_notebooks.py
+      - name: Install lint and test dependencies
+        run: pip install pyflakes pytest numpy pandas pyyaml
+      - name: Run notebook pyflakes & PII check (strict)
+        run: python dividend-backtest/tools/check_notebooks.py --strict-flakes
+      - name: Run repo-wide PII & secret gate
+        run: python scripts/check_pii_secrets.py
+      - name: Run pytest suite
+        run: |
+          TEST_TARGETS="research/test_pipeline.py dividend-backtest/tests/ tests/"
+          if [ -d "corporate-spc/tests" ]; then
+            TEST_TARGETS="$TEST_TARGETS corporate-spc/tests/"
+          fi
+          pytest -v $TEST_TARGETS
