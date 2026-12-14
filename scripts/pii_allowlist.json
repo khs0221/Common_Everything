@@ -1,0 +1,24 @@
+{
+  "_comment": "Explicit minimal rule-scoped allowlist for scripts/check_pii_secrets.py. api_key_or_token is NEVER bypassed.",
+  "allowed_email_domains": [
+    "users.noreply.github.com",
+    "example.com",
+    "example.org",
+    "example.net",
+    "test.local"
+  ],
+  "allowed_path_usernames": [
+    "minsu",
+    "user",
+    "username",
+    "yourname",
+    "<user>",
+    "홍길동"
+  ],
+  "allowed_local_path_globs": [
+    "meeting-recorder/tests/test_privacy_cleanup.py"
+  ],
+  "allowed_local_path_line_patterns": [
+    "dividend-backtest/data/kr_fundamentals_pit\\.jsonl\\.gz"
+  ]
+}
