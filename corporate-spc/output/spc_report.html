@@ -102,8 +102,50 @@
       border-radius: 8px;
       padding: 8px 12px;
     }
-    .kpi-label { display: block; font-size: 0.75rem; color: var(--muted); }
+    .kpi-label { display: block; font-size: 0.75rem; color: var(--muted); font-weight: 600; }
     .kpi-val { font-size: 0.92rem; color: var(--text); }
+    .kpi-hint { display: block; font-size: 0.72rem; color: #64748b; margin-top: 2px; }
+    .chart-guide-line { margin: 0 0 10px; font-size: 0.78rem; color: #475569; background: #f8fafc; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); }
+    .guide-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid #0f766e;
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 20px;
+    }
+    .guide-box summary {
+      cursor: pointer;
+      font-weight: 800;
+      font-size: 0.98rem;
+      color: #0f766e;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .guide-box summary::-webkit-details-marker { display: none; }
+    .guide-box summary::after { content: "접기 ▲"; font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+    .guide-box:not([open]) summary::after { content: "펼치기 ▼"; }
+    .guide-body { margin-top: 14px; font-size: 0.85rem; color: #334155; }
+    .guide-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+    .guide-card {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .guide-card h3 { margin: 0 0 6px; font-size: 0.88rem; color: #0f172a; }
+    .guide-card p, .guide-card li { font-size: 0.81rem; line-height: 1.55; margin: 0 0 4px; }
+    .guide-card ul { margin: 0; padding-left: 16px; }
+    .guide-table { width: 100%; border-collapse: collapse; font-size: 0.81rem; margin-top: 8px; }
+    .guide-table th, .guide-table td { padding: 7px 9px; border-bottom: 1px solid var(--border); white-space: normal; vertical-align: top; }
+    .guide-table th { background: #f1f5f9; color: #334155; }
     .chart-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
@@ -131,7 +173,7 @@
   <main class="container">
     <section class="hero">
       <h1>Corporate SPC Lite 진단 리포트</h1>
-      <p>재무 시계열(ROE · 배당커버리지)의 공정능력(P_pl / 하방 P_pl / 95% LCB), 섹터 잔차 분리, Phase I/II I-MR 관리도 진단</p>
+      <p>제조업 품질관리(SPC · 통계적 공정관리)를 기업 재무제표에 적용해, <strong>배당 유지 체력 · 실적 정점(피크아웃) 함정 · 업황 침체 vs 개별 부실</strong>을 한눈에 진단하는 리포트입니다.</p>
       <div class="meta-row">
         <span class="meta-pill">소스: pit</span>
         <span class="meta-pill">기준 시점: 2024</span>
@@ -140,6 +182,86 @@
         
       </div>
     </section>
+
+    <details class="guide-box" open>
+      <summary>처음 보는 사람을 위한 1분 읽는 법 · 용어 &amp; 피크아웃 해석 가이드</summary>
+      <div class="guide-body">
+        <div class="guide-grid">
+          <div class="guide-card">
+            <h3>1. 이 리포트가 답해주는 3가지 질문</h3>
+            <ul>
+              <li><strong>배당 체력:</strong> 이 회사가 앞으로도 배당을 안 깎고 줄 만큼 이익이 안정적인가? (<code>ROE</code> · <code>배당커버리지</code>)</li>
+              <li><strong>피크아웃 함정:</strong> 지금 실적이 좋아 보여도, 경기 꼭지(정점)에서 사서 물릴 위험은 없는가? (<code>PEAKOUT</code>)</li>
+              <li><strong>원인 분리:</strong> 실적이 흔들릴 때 업황 전체 탓인가, 이 회사만 나쁜 단품 불량인가? (<code>업종 잔차</code>)</li>
+            </ul>
+          </div>
+          <div class="guide-card">
+            <h3>2. 피크아웃 경보 vs 우량 복리주 구분 원리</h3>
+            <ul>
+              <li><strong>과열 피크아웃(OVEREXTENDED):</strong> 과거에 이익이 낮았던 경기민감주가 최근 ROE가 평소 상한(UCL)을 뚫고 급등하며 변동성이 커진 상태 → <em>“고점 매수 주의”</em></li>
+              <li><strong>정점 꺾임(ROLLOVER):</strong> 최근 1~2기 정점 이후 급락하며 안전여유도(P_pl)가 빠르게 무너지는 상태 → <em>“실적 하락 초입 경보”</em></li>
+              <li><strong>우량 복리주(Steady Compounder):</strong> 과거 내내 ROE가 높고 흔들림이 적은 기업은 일시적 호황에도 피크아웃 오경보를 차단합니다.</li>
+            </ul>
+          </div>
+          <div class="guide-card">
+            <h3>3. 신호등 4단계 &amp; 바로 할 행동</h3>
+            <ul>
+              <li><span class="badge" style="color:#15803d;background:#dcfce7;">안정</span> 평소 범위 내에서 안전하게 유지 → 보유·분할 매수 검토</li>
+              <li><span class="badge" style="color:#b45309;background:#fef3c7;">주의</span> 안전여유도 1.0 미만, 3기 연속 하락, 무배당 전환 등 → <code>21번(본업바닥)</code>·<code>05번(공시)</code> 확인</li>
+              <li><span class="badge" style="color:#c2410c;background:#ffedd5;">피크아웃 경보</span> 경기 정점 과열·꺾임 신호 → 추격 매수 금지, <code>21번</code>으로 기대감 과열 점검</li>
+              <li><span class="badge" style="color:#b91c1c;background:#fee2e2;">하한 이탈</span> 평소 하한(LCL) 붕괴 또는 자본잠식 → <code>18번(배당삭감 전조)</code>·<code>05번</code> 즉시 점검</li>
+            </ul>
+          </div>
+        </div>
+
+        <table class="guide-table" aria-label="핵심 지표 쉬운 해설표">
+          <thead>
+            <tr>
+              <th style="width:18%;">지표 이름</th>
+              <th style="width:44%;">쉬운 뜻 (비유)</th>
+              <th style="width:38%;">해석 기준</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>ROE (자기자본이익률)</strong></td>
+              <td>회사가 자기 돈 100원으로 1년에 얼마를 벌었는지 보여주는 수익성 지표</td>
+              <td>최소 하한 기준(LSL) <strong>5.0%</strong> 이상 유지가 목표</td>
+            </tr>
+            <tr>
+              <td><strong>배당커버리지 (EPS/DPS)</strong></td>
+              <td>1주당 번 돈(EPS)으로 배당금(DPS)을 몇 배나 감당할 수 있는지 보여주는 방어력</td>
+              <td>최소 기준 <strong>1.0x</strong> (1배 미만이면 번 돈보다 배당을 더 주는 적자배당 상태)</td>
+            </tr>
+            <tr>
+              <td><strong>P_pl (안전여유도)</strong></td>
+              <td>평균 실적이 최소 기준선(LSL)보다 평소 흔들림(3σ) 대비 얼마나 여유 있게 떨어져 있는가</td>
+              <td><strong>1.0 이상</strong> 안정 · <strong>0.5~1.0</strong> 관찰 · <strong>0.5 미만</strong> 불안정</td>
+            </tr>
+            <tr>
+              <td><strong>하방 P_pl / 95% LCB</strong></td>
+              <td><strong>하방 P_pl</strong>은 위로 잘 번 해는 벌점 주지 않고 <em>아래로 빠진 흔들림만</em> 계산. <strong>LCB</strong>는 연수가 적을 때 보수적으로 낮춰 잡은 하한치</td>
+              <td>하방 P_pl &gt; 일반 P_pl이면 우상향 성향. LCB까지 양수면 보수적으로도 안전</td>
+            </tr>
+            <tr>
+              <td><strong>CL / LCL / UCL (관리도)</strong></td>
+              <td>과거 데이터로 계산한 평소 평균(CL)과 정상 변동 범위(하한 LCL ~ 상한 UCL)</td>
+              <td>최근 점이 <strong>LCL 아래</strong>로 빠지면 비정상 급락, <strong>UCL 위</strong>면 단기 과열 점검</td>
+            </tr>
+            <tr>
+              <td><strong>업종 잔차 · 시장 폴백</strong></td>
+              <td><code>내 종목 - 동종 업종 중앙값</code>. 동종 기업이 3개 미만이면 전체 시장 중앙값(<code>시장 폴백</code>)으로 비교</td>
+              <td>잔차가 <strong>(-)</strong>로 벌어지면 업황 탓이 아니라 <em>이 회사만의 약세</em> 신호</td>
+            </tr>
+            <tr>
+              <td><strong>부분 진단 / 데이터 부족</strong></td>
+              <td>통계 왜곡을 막기 위해 유효 연수가 <strong>5기 미만</strong>인 지표는 억지로 점수를 내지 않음</td>
+              <td><code>▲</code>/<code>▼</code> 표시는 극단값이 차트 상·하한에 표시됨을 뜻함(마우스 올리면 원값 표시)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
 
     <section class="table-wrap" aria-label="진단 요약표">
       <table>
@@ -177,22 +299,27 @@
               <div class="flag-row"><span class="flag ok">Steady Compounder</span></div>
               <div class="kpi-grid">
                 <div class="kpi">
-                  <span class="kpi-label">ROE P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">ROE 안전여유도 (P_pl / 하방 / 보수적 LCB)</span>
                   <strong class="kpi-val">0.99 / 1.66 / 0.57</strong>
+                  <span class="kpi-hint">기준선 ROE 5% · 1.0 이상 양호, 0.5 미만 불안</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">ROE 최근 / LCL / UCL</span>
+                  <span class="kpi-label">ROE 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">12.6% / 9.1% / 17.0%</strong>
+                  <span class="kpi-hint">LCL 미만은 급락 이탈 · UCL 초과는 단기 과열 점검</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">배당 방어력 커버리지 (P_pl / 하방 / LCB)</span>
                   <strong class="kpi-val">0.81 / 1.10 / 0.48</strong>
+                  <span class="kpi-hint">기준선 1.0배(이익≥배당) · 1.0 이상 안전</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 최근 / LCL / UCL</span>
+                  <span class="kpi-label">커버리지 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">2.10x / 1.18x / 2.68x</strong>
+                  <span class="kpi-hint">1배 미만이면 번 돈보다 배당을 더 많이 주는 상태</span>
                 </div>
               </div>
+              <p class="chart-guide-line">차트 읽는 법: <strong>왼쪽 2개</strong>는 동종 업종 중앙값 대비 격차(막대가 아래로 내려가면 이 회사만의 약세), <strong>오른쪽 2개</strong>는 과거 평소 변동 범위(점선 UCL·LCL) 이탈 여부입니다.</p>
               <div class="chart-grid">
                 <div class="chart-box"><svg id="c0_roe_sector" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · 종목 vs 기준 중앙값" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · 종목 vs 기준 중앙값</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">4.5</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">11.8</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">19.1</text><polyline fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4,3" points="109.8,121.7 142.7,119.5 175.6,118.0 208.5,127.5 241.5,137.7 274.4,138.2 307.3,107.9 340.2,118.6 373.1,133.5 406.0,132.5"/><polyline fill="none" stroke="#2563eb" stroke-width="2.1" points="109.8,42.8 142.7,39.8 175.6,55.3 208.5,93.4 241.5,86.9 274.4,77.7 307.3,97.8 340.2,95.8 373.1,105.1 406.0,80.8"/><circle cx="109.8" cy="42.8" r="3" fill="#2563eb"><title>2015: 종목 16.95% | 기준 7.94% | 잔차 +9.00%</title></circle><circle cx="142.7" cy="39.8" r="3" fill="#2563eb"><title>2016: 종목 17.30% | 기준 8.19% | 잔차 +9.11%</title></circle><circle cx="175.6" cy="55.3" r="3" fill="#2563eb"><title>2017: 종목 15.52% | 기준 8.37% | 잔차 +7.15%</title></circle><circle cx="208.5" cy="93.4" r="3" fill="#2563eb"><title>2018: 종목 11.17% | 기준 7.28% | 잔차 +3.89%</title></circle><circle cx="241.5" cy="86.9" r="3" fill="#2563eb"><title>2019: 종목 11.92% | 기준 6.12% | 잔차 +5.80%</title></circle><circle cx="274.4" cy="77.7" r="3" fill="#2563eb"><title>2020: 종목 12.97% | 기준 6.05% | 잔차 +6.91%</title></circle><circle cx="307.3" cy="97.8" r="3" fill="#2563eb"><title>2021: 종목 10.67% | 기준 9.52% | 잔차 +1.15%</title></circle><circle cx="340.2" cy="95.8" r="3" fill="#2563eb"><title>2022: 종목 10.90% | 기준 8.30% | 잔차 +2.61%</title></circle><circle cx="373.1" cy="105.1" r="3" fill="#2563eb"><title>2023: 종목 9.84% | 기준 6.59% | 잔차 +3.25%</title></circle><circle cx="406.0" cy="80.8" r="3" fill="#2563eb"><title>2024: 종목 12.62% | 기준 6.70% | 잔차 +5.91%</title></circle><text x="406.0" y="15" text-anchor="end" font-size="9" fill="#475569">— 종목 · -- 섹터 중앙값</text><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
                 <div class="chart-box"><svg id="c0_roe_spc" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · Phase I/II I-MR 관리도" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · Phase I/II I-MR 관리도</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">3.3</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">11.3</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">19.3</text><line x1="44.0" y1="42.4" x2="406.0" y2="42.4" stroke="#f97316" stroke-width="1.2" stroke-dasharray="4,3"/><text x="404.0" y="39.9" text-anchor="end" font-size="8.5" fill="#f97316">UCL 17.0</text><line x1="44.0" y1="74.0" x2="406.0" y2="74.0" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="2,2"/><text x="404.0" y="71.5" text-anchor="end" font-size="8.5" fill="#0f766e">CL 13.0</text><line x1="44.0" y1="105.6" x2="406.0" y2="105.6" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="4,3"/><text x="404.0" y="103.1" text-anchor="end" font-size="8.5" fill="#dc2626">LCL 9.1</text><line x1="44.0" y1="138.2" x2="406.0" y2="138.2" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="1.5,2.5"/><text x="404.0" y="135.7" text-anchor="end" font-size="8.5" fill="#7c3aed">LSL 5.0</text><polyline fill="none" stroke="#0f172a" stroke-width="2.0" points="109.8,42.6 142.7,39.8 175.6,54.0 208.5,88.8 241.5,82.8 274.4,74.5 307.3,92.8 340.2,91.0 373.1,99.5 406.0,77.2"/><circle cx="109.8" cy="42.6" r="3.0" fill="#0f172a"><title>2015: 16.95%</title></circle><circle cx="142.7" cy="39.8" r="3.0" fill="#0f172a"><title>2016: 17.30%</title></circle><circle cx="175.6" cy="54.0" r="3.0" fill="#0f172a"><title>2017: 15.52%</title></circle><circle cx="208.5" cy="88.8" r="3.0" fill="#0f172a"><title>2018: 11.17%</title></circle><circle cx="241.5" cy="82.8" r="3.0" fill="#0f172a"><title>2019: 11.92%</title></circle><circle cx="274.4" cy="74.5" r="3.0" fill="#0f172a"><title>2020: 12.97%</title></circle><circle cx="307.3" cy="92.8" r="3.0" fill="#0f172a"><title>2021: 10.67%</title></circle><circle cx="340.2" cy="91.0" r="3.0" fill="#0f172a"><title>2022: 10.90%</title></circle><circle cx="373.1" cy="99.5" r="3.0" fill="#0f172a"><title>2023: 9.84%</title></circle><circle cx="406.0" cy="77.2" r="4.0" fill="#2563eb"><title>2024: 12.62%</title></circle><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
@@ -213,22 +340,27 @@
               
               <div class="kpi-grid">
                 <div class="kpi">
-                  <span class="kpi-label">ROE P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">ROE 안전여유도 (P_pl / 하방 / 보수적 LCB)</span>
                   <strong class="kpi-val">0.49 / 0.59 / 0.23</strong>
+                  <span class="kpi-hint">기준선 ROE 5% · 1.0 이상 양호, 0.5 미만 불안</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">ROE 최근 / LCL / UCL</span>
+                  <span class="kpi-label">ROE 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">8.6% / -0.7% / 25.7%</strong>
+                  <span class="kpi-hint">LCL 미만은 급락 이탈 · UCL 초과는 단기 과열 점검</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">배당 방어력 커버리지 (P_pl / 하방 / LCB)</span>
                   <strong class="kpi-val">0.41 / 0.53 / 0.20</strong>
+                  <span class="kpi-hint">기준선 1.0배(이익≥배당) · 1.0 이상 안전</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 최근 / LCL / UCL</span>
+                  <span class="kpi-label">커버리지 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">3.42x / -0.99x / 11.76x</strong>
+                  <span class="kpi-hint">1배 미만이면 번 돈보다 배당을 더 많이 주는 상태</span>
                 </div>
               </div>
+              <p class="chart-guide-line">차트 읽는 법: <strong>왼쪽 2개</strong>는 동종 업종 중앙값 대비 격차(막대가 아래로 내려가면 이 회사만의 약세), <strong>오른쪽 2개</strong>는 과거 평소 변동 범위(점선 UCL·LCL) 이탈 여부입니다.</p>
               <div class="chart-grid">
                 <div class="chart-box"><svg id="c1_roe_sector" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · 종목 vs 기준 중앙값" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · 종목 vs 기준 중앙값</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">1.9</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">12.2</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">22.5</text><polyline fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4,3" points="109.8,114.3 142.7,112.8 175.6,111.7 208.5,118.5 241.5,125.7 274.4,126.1 307.3,104.5 340.2,112.1 373.1,122.7 406.0,122.0"/><polyline fill="none" stroke="#2563eb" stroke-width="2.1" points="109.8,96.5 142.7,89.0 175.6,39.8 208.5,50.1 241.5,111.3 274.4,103.1 307.3,81.4 340.2,65.2 373.1,138.2 406.0,110.4"/><circle cx="109.8" cy="96.5" r="3" fill="#2563eb"><title>2015: 종목 10.81% | 기준 7.94% | 잔차 +2.87%</title></circle><circle cx="142.7" cy="89.0" r="3" fill="#2563eb"><title>2016: 종목 12.02% | 기준 8.19% | 잔차 +3.83%</title></circle><circle cx="175.6" cy="39.8" r="3" fill="#2563eb"><title>2017: 종목 19.95% | 기준 8.37% | 잔차 +11.58%</title></circle><circle cx="208.5" cy="50.1" r="3" fill="#2563eb"><title>2018: 종목 18.28% | 기준 7.28% | 잔차 +11.01%</title></circle><circle cx="241.5" cy="111.3" r="3" fill="#2563eb"><title>2019: 종목 8.44% | 기준 6.12% | 잔차 +2.32%</title></circle><circle cx="274.4" cy="103.1" r="3" fill="#2563eb"><title>2020: 종목 9.75% | 기준 6.05% | 잔차 +3.69%</title></circle><circle cx="307.3" cy="81.4" r="3" fill="#2563eb"><title>2021: 종목 13.25% | 기준 9.52% | 잔차 +3.73%</title></circle><circle cx="340.2" cy="65.2" r="3" fill="#2563eb"><title>2022: 종목 15.86% | 기준 8.30% | 잔차 +7.56%</title></circle><circle cx="373.1" cy="138.2" r="3" fill="#2563eb"><title>2023: 종목 4.10% | 기준 6.60% | 잔차 -2.50%</title></circle><circle cx="406.0" cy="110.4" r="3" fill="#2563eb"><title>2024: 종목 8.58% | 기준 6.70% | 잔차 +1.88%</title></circle><text x="406.0" y="15" text-anchor="end" font-size="9" fill="#475569">— 종목 · -- 섹터 중앙값</text><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
                 <div class="chart-box"><svg id="c1_roe_spc" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · Phase I/II I-MR 관리도" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · Phase I/II I-MR 관리도</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">-4.5</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">12.8</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">30.0</text><line x1="44.0" y1="39.8" x2="406.0" y2="39.8" stroke="#f97316" stroke-width="1.2" stroke-dasharray="4,3"/><text x="404.0" y="37.3" text-anchor="end" font-size="8.5" fill="#f97316">UCL 25.7</text><line x1="44.0" y1="89.0" x2="406.0" y2="89.0" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="2,2"/><text x="404.0" y="86.5" text-anchor="end" font-size="8.5" fill="#0f766e">CL 12.5</text><line x1="44.0" y1="138.2" x2="406.0" y2="138.2" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="4,3"/><text x="404.0" y="135.7" text-anchor="end" font-size="8.5" fill="#dc2626">LCL -0.7</text><line x1="44.0" y1="116.8" x2="406.0" y2="116.8" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="1.5,2.5"/><text x="404.0" y="114.3" text-anchor="end" font-size="8.5" fill="#7c3aed">LSL 5.0</text><polyline fill="none" stroke="#0f172a" stroke-width="2.0" points="109.8,95.2 142.7,90.7 175.6,61.3 208.5,67.5 241.5,104.1 274.4,99.2 307.3,86.2 340.2,76.5 373.1,120.2 406.0,103.5"/><circle cx="109.8" cy="95.2" r="3.0" fill="#0f172a"><title>2015: 10.81%</title></circle><circle cx="142.7" cy="90.7" r="3.0" fill="#0f172a"><title>2016: 12.02%</title></circle><circle cx="175.6" cy="61.3" r="3.0" fill="#0f172a"><title>2017: 19.95%</title></circle><circle cx="208.5" cy="67.5" r="3.0" fill="#0f172a"><title>2018: 18.28%</title></circle><circle cx="241.5" cy="104.1" r="3.0" fill="#0f172a"><title>2019: 8.44%</title></circle><circle cx="274.4" cy="99.2" r="3.0" fill="#0f172a"><title>2020: 9.75%</title></circle><circle cx="307.3" cy="86.2" r="3.0" fill="#0f172a"><title>2021: 13.25%</title></circle><circle cx="340.2" cy="76.5" r="3.0" fill="#0f172a"><title>2022: 15.86%</title></circle><circle cx="373.1" cy="120.2" r="3.0" fill="#0f172a"><title>2023: 4.10%</title></circle><circle cx="406.0" cy="103.5" r="4.0" fill="#2563eb"><title>2024: 8.58%</title></circle><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
@@ -249,22 +381,27 @@
               
               <div class="kpi-grid">
                 <div class="kpi">
-                  <span class="kpi-label">ROE P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">ROE 안전여유도 (P_pl / 하방 / 보수적 LCB)</span>
                   <strong class="kpi-val">0.20 / 0.19 / 0.01</strong>
+                  <span class="kpi-hint">기준선 ROE 5% · 1.0 이상 양호, 0.5 미만 불안</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">ROE 최근 / LCL / UCL</span>
+                  <span class="kpi-label">ROE 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">11.5% / -0.8% / 14.2%</strong>
+                  <span class="kpi-hint">LCL 미만은 급락 이탈 · UCL 초과는 단기 과열 점검</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">배당 방어력 커버리지 (P_pl / 하방 / LCB)</span>
                   <strong class="kpi-val">0.35 / 0.91 / 0.15</strong>
+                  <span class="kpi-hint">기준선 1.0배(이익≥배당) · 1.0 이상 안전</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 최근 / LCL / UCL</span>
+                  <span class="kpi-label">커버리지 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">3.97x / 0.08x / 10.43x</strong>
+                  <span class="kpi-hint">1배 미만이면 번 돈보다 배당을 더 많이 주는 상태</span>
                 </div>
               </div>
+              <p class="chart-guide-line">차트 읽는 법: <strong>왼쪽 2개</strong>는 동종 업종 중앙값 대비 격차(막대가 아래로 내려가면 이 회사만의 약세), <strong>오른쪽 2개</strong>는 과거 평소 변동 범위(점선 UCL·LCL) 이탈 여부입니다.</p>
               <div class="chart-grid">
                 <div class="chart-box"><svg id="c2_roe_sector" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · 종목 vs 기준 중앙값" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · 종목 vs 기준 중앙값</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">0.5</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">7.6</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">14.7</text><polyline fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4,3" points="109.8,84.9 142.7,81.2 175.6,79.7 208.5,90.8 241.5,101.3 274.4,101.1 307.3,70.5 340.2,81.7 373.1,97.2 406.0,96.1"/><polyline fill="none" stroke="#2563eb" stroke-width="2.1" points="109.8,68.7 142.7,85.2 175.6,104.0 208.5,136.7 241.5,118.3 274.4,138.2 307.3,97.1 340.2,75.8 373.1,39.8 406.0,52.9"/><circle cx="109.8" cy="68.7" r="3" fill="#2563eb"><title>2015: 종목 9.73% | 기준 7.94% | 잔차 +1.79%</title></circle><circle cx="142.7" cy="85.2" r="3" fill="#2563eb"><title>2016: 종목 7.91% | 기준 8.35% | 잔차 -0.44%</title></circle><circle cx="175.6" cy="104.0" r="3" fill="#2563eb"><title>2017: 종목 5.84% | 기준 8.52% | 잔차 -2.68%</title></circle><circle cx="208.5" cy="136.7" r="3" fill="#2563eb"><title>2018: 종목 2.22% | 기준 7.29% | 잔차 -5.07%</title></circle><circle cx="241.5" cy="118.3" r="3" fill="#2563eb"><title>2019: 종목 4.25% | 기준 6.13% | 잔차 -1.87%</title></circle><circle cx="274.4" cy="138.2" r="3" fill="#2563eb"><title>2020: 종목 2.05% | 기준 6.15% | 잔차 -4.10%</title></circle><circle cx="307.3" cy="97.1" r="3" fill="#2563eb"><title>2021: 종목 6.59% | 기준 9.54% | 잔차 -2.95%</title></circle><circle cx="340.2" cy="75.8" r="3" fill="#2563eb"><title>2022: 종목 8.94% | 기준 8.30% | 잔차 +0.65%</title></circle><circle cx="373.1" cy="39.8" r="3" fill="#2563eb"><title>2023: 종목 12.93% | 기준 6.59% | 잔차 +6.34%</title></circle><circle cx="406.0" cy="52.9" r="3" fill="#2563eb"><title>2024: 종목 11.48% | 기준 6.70% | 잔차 +4.78%</title></circle><text x="406.0" y="15" text-anchor="end" font-size="9" fill="#475569">— 종목 · -- 섹터 중앙값</text><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
                 <div class="chart-box"><svg id="c2_roe_spc" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · Phase I/II I-MR 관리도" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · Phase I/II I-MR 관리도</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">-2.9</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">6.9</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">16.7</text><line x1="44.0" y1="39.8" x2="406.0" y2="39.8" stroke="#f97316" stroke-width="1.2" stroke-dasharray="4,3"/><text x="404.0" y="37.3" text-anchor="end" font-size="8.5" fill="#f97316">UCL 14.2</text><line x1="44.0" y1="89.0" x2="406.0" y2="89.0" stroke="#0f766e" stroke-width="1.2" stroke-dasharray="2,2"/><text x="404.0" y="86.5" text-anchor="end" font-size="8.5" fill="#0f766e">CL 6.7</text><line x1="44.0" y1="138.2" x2="406.0" y2="138.2" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="4,3"/><text x="404.0" y="135.7" text-anchor="end" font-size="8.5" fill="#dc2626">LCL -0.8</text><line x1="44.0" y1="100.2" x2="406.0" y2="100.2" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="1.5,2.5"/><text x="404.0" y="97.7" text-anchor="end" font-size="8.5" fill="#7c3aed">LSL 5.0</text><polyline fill="none" stroke="#0f172a" stroke-width="2.0" points="109.8,69.3 142.7,81.2 175.6,94.8 208.5,118.4 241.5,105.1 274.4,119.5 307.3,89.8 340.2,74.4 373.1,48.3 406.0,57.8"/><circle cx="109.8" cy="69.3" r="3.0" fill="#0f172a"><title>2015: 9.73%</title></circle><circle cx="142.7" cy="81.2" r="3.0" fill="#0f172a"><title>2016: 7.91%</title></circle><circle cx="175.6" cy="94.8" r="3.0" fill="#0f172a"><title>2017: 5.84%</title></circle><circle cx="208.5" cy="118.4" r="3.0" fill="#0f172a"><title>2018: 2.22%</title></circle><circle cx="241.5" cy="105.1" r="3.0" fill="#0f172a"><title>2019: 4.25%</title></circle><circle cx="274.4" cy="119.5" r="3.0" fill="#0f172a"><title>2020: 2.05%</title></circle><circle cx="307.3" cy="89.8" r="3.0" fill="#0f172a"><title>2021: 6.59%</title></circle><circle cx="340.2" cy="74.4" r="3.0" fill="#0f172a"><title>2022: 8.94%</title></circle><circle cx="373.1" cy="48.3" r="3.0" fill="#0f172a"><title>2023: 12.93%</title></circle><circle cx="406.0" cy="57.8" r="4.0" fill="#2563eb"><title>2024: 11.48%</title></circle><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
@@ -285,22 +422,27 @@
               
               <div class="kpi-grid">
                 <div class="kpi">
-                  <span class="kpi-label">ROE P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">ROE 안전여유도 (P_pl / 하방 / 보수적 LCB)</span>
                   <strong class="kpi-val">— / — / —</strong>
+                  <span class="kpi-hint">기준선 ROE 5% · 1.0 이상 양호, 0.5 미만 불안</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">ROE 최근 / LCL / UCL</span>
+                  <span class="kpi-label">ROE 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">7.8% / — / —</strong>
+                  <span class="kpi-hint">LCL 미만은 급락 이탈 · UCL 초과는 단기 과열 점검</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">배당 방어력 커버리지 (P_pl / 하방 / LCB)</span>
                   <strong class="kpi-val">0.49 / 2.34 / 0.25</strong>
+                  <span class="kpi-hint">기준선 1.0배(이익≥배당) · 1.0 이상 안전</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 최근 / LCL / UCL</span>
+                  <span class="kpi-label">커버리지 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">2.22x / 0.65x / 4.50x</strong>
+                  <span class="kpi-hint">1배 미만이면 번 돈보다 배당을 더 많이 주는 상태</span>
                 </div>
               </div>
+              <p class="chart-guide-line">차트 읽는 법: <strong>왼쪽 2개</strong>는 동종 업종 중앙값 대비 격차(막대가 아래로 내려가면 이 회사만의 약세), <strong>오른쪽 2개</strong>는 과거 평소 변동 범위(점선 UCL·LCL) 이탈 여부입니다.</p>
               <div class="chart-grid">
                 <div class="chart-box"><svg id="c3_roe_sector" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · 종목 vs 기준 중앙값" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · 종목 vs 기준 중앙값</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">5.6</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">7.8</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">10.1</text><polyline fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4,3" points="109.8,83.8 142.7,77.5 175.6,69.8 208.5,104.0 241.5,136.9 274.4,138.2 307.3,39.8 340.2,76.1 373.1,123.2 406.0,117.7"/><polyline fill="none" stroke="#2563eb" stroke-width="2.1" points="307.3,102.5 340.2,86.9 373.1,98.1 406.0,88.5"/><circle cx="307.3" cy="102.5" r="3" fill="#2563eb"><title>2021: 종목 7.33% | 기준 9.55% | 잔차 -2.22%</title></circle><circle cx="340.2" cy="86.9" r="3" fill="#2563eb"><title>2022: 종목 7.89% | 기준 8.27% | 잔차 -0.38%</title></circle><circle cx="373.1" cy="98.1" r="3" fill="#2563eb"><title>2023: 종목 7.49% | 기준 6.60% | 잔차 +0.89%</title></circle><circle cx="406.0" cy="88.5" r="3" fill="#2563eb"><title>2024: 종목 7.83% | 기준 6.80% | 잔차 +1.03%</title></circle><text x="406.0" y="15" text-anchor="end" font-size="9" fill="#475569">— 종목 · -- 시장 중앙값(폴백)</text><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
                 <div class="chart-box"><svg id="c3_roe_spc" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · Phase I/II I-MR 관리도" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · Phase I/II I-MR 관리도</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">4.6</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">6.5</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">8.3</text><line x1="44.0" y1="138.2" x2="406.0" y2="138.2" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="1.5,2.5"/><text x="404.0" y="135.7" text-anchor="end" font-size="8.5" fill="#7c3aed">LSL 5.0</text><polyline fill="none" stroke="#0f172a" stroke-width="2.0" points="307.3,58.6 340.2,39.8 373.1,53.3 406.0,41.7"/><circle cx="307.3" cy="58.6" r="3.0" fill="#0f172a"><title>2021: 7.33%</title></circle><circle cx="340.2" cy="39.8" r="3.0" fill="#0f172a"><title>2022: 7.89%</title></circle><circle cx="373.1" cy="53.3" r="3.0" fill="#0f172a"><title>2023: 7.49%</title></circle><circle cx="406.0" cy="41.7" r="4.0" fill="#2563eb"><title>2024: 7.83%</title></circle><text x="406.0" y="15" text-anchor="end" font-size="9" fill="#b45309">표본 부족 (n=4 &lt; 5)</text><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
@@ -321,22 +463,27 @@
               
               <div class="kpi-grid">
                 <div class="kpi">
-                  <span class="kpi-label">ROE P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">ROE 안전여유도 (P_pl / 하방 / 보수적 LCB)</span>
                   <strong class="kpi-val">— / — / —</strong>
+                  <span class="kpi-hint">기준선 ROE 5% · 1.0 이상 양호, 0.5 미만 불안</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">ROE 최근 / LCL / UCL</span>
+                  <span class="kpi-label">ROE 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">8.8% / — / —</strong>
+                  <span class="kpi-hint">LCL 미만은 급락 이탈 · UCL 초과는 단기 과열 점검</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">배당 방어력 커버리지 (P_pl / 하방 / LCB)</span>
                   <strong class="kpi-val">1.43 / 2.58 / 0.91</strong>
+                  <span class="kpi-hint">기준선 1.0배(이익≥배당) · 1.0 이상 안전</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 최근 / LCL / UCL</span>
+                  <span class="kpi-label">커버리지 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">4.22x / 3.03x / 5.81x</strong>
+                  <span class="kpi-hint">1배 미만이면 번 돈보다 배당을 더 많이 주는 상태</span>
                 </div>
               </div>
+              <p class="chart-guide-line">차트 읽는 법: <strong>왼쪽 2개</strong>는 동종 업종 중앙값 대비 격차(막대가 아래로 내려가면 이 회사만의 약세), <strong>오른쪽 2개</strong>는 과거 평소 변동 범위(점선 UCL·LCL) 이탈 여부입니다.</p>
               <div class="chart-grid">
                 <div class="chart-box"><svg id="c4_roe_sector" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · 종목 vs 기준 중앙값" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · 종목 vs 기준 중앙값</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">7.7</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">8.6</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">9.5</text><polyline fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4,3" points="307.3,63.2 340.2,47.2 373.1,127.1 406.0,138.0"/><polyline fill="none" stroke="#2563eb" stroke-width="2.1" points="307.3,39.8 340.2,138.2 373.1,119.3 406.0,75.5"/><circle cx="307.3" cy="39.8" r="3" fill="#2563eb"><title>2021: 종목 9.29% | 기준 8.95% | 잔차 +0.34%</title></circle><circle cx="340.2" cy="138.2" r="3" fill="#2563eb"><title>2022: 종목 7.86% | 기준 9.18% | 잔차 -1.32%</title></circle><circle cx="373.1" cy="119.3" r="3" fill="#2563eb"><title>2023: 종목 8.14% | 기준 8.02% | 잔차 +0.11%</title></circle><circle cx="406.0" cy="75.5" r="3" fill="#2563eb"><title>2024: 종목 8.77% | 기준 7.86% | 잔차 +0.91%</title></circle><text x="406.0" y="15" text-anchor="end" font-size="9" fill="#475569">— 종목 · -- 섹터 중앙값</text><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>
                 <div class="chart-box"><svg id="c4_roe_spc" viewBox="0 0 420 178" role="img" aria-label="ROE (%) · Phase I/II I-MR 관리도" class="spc-svg"><rect x="0" y="0" width="420" height="178" rx="6" fill="#f8fafc" stroke="#e2e8f0"/><text x="44.0" y="15" font-size="10.5" font-weight="600" fill="#1e293b">ROE (%) · Phase I/II I-MR 관리도</text><line x1="44.0" y1="152.0" x2="406.0" y2="152.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="155.5" text-anchor="end" font-size="9.5" fill="#64748b">4.4</text><line x1="44.0" y1="88.0" x2="406.0" y2="88.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="91.5" text-anchor="end" font-size="9.5" fill="#64748b">7.2</text><line x1="44.0" y1="24.0" x2="406.0" y2="24.0" stroke="#e2e8f0" stroke-width="1"/><text x="39.0" y="27.5" text-anchor="end" font-size="9.5" fill="#64748b">10.0</text><line x1="44.0" y1="138.2" x2="406.0" y2="138.2" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="1.5,2.5"/><text x="404.0" y="135.7" text-anchor="end" font-size="8.5" fill="#7c3aed">LSL 5.0</text><polyline fill="none" stroke="#0f172a" stroke-width="2.0" points="307.3,39.8 340.2,72.6 373.1,66.3 406.0,51.7"/><circle cx="307.3" cy="39.8" r="3.0" fill="#0f172a"><title>2021: 9.29%</title></circle><circle cx="340.2" cy="72.6" r="3.0" fill="#0f172a"><title>2022: 7.86%</title></circle><circle cx="373.1" cy="66.3" r="3.0" fill="#0f172a"><title>2023: 8.14%</title></circle><circle cx="406.0" cy="51.7" r="4.0" fill="#2563eb"><title>2024: 8.77%</title></circle><text x="406.0" y="15" text-anchor="end" font-size="9" fill="#b45309">표본 부족 (n=4 &lt; 5)</text><text x="44.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2013</text><text x="109.8" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2015</text><text x="175.6" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2017</text><text x="241.5" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2019</text><text x="307.3" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2021</text><text x="406.0" y="170.0" text-anchor="middle" font-size="9.5" fill="#64748b">2024</text></svg></div>

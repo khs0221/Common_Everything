@@ -506,22 +506,27 @@ def render_html_report(
               {flags_html}
               <div class="kpi-grid">
                 <div class="kpi">
-                  <span class="kpi-label">ROE P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">ROE 안전여유도 (P_pl / 하방 / 보수적 LCB)</span>
                   <strong class="kpi-val">{_esc(_fmt_num(roe_cap.get('ppl'), 2))} / {_esc(_fmt_num(roe_cap.get('ppl_down'), 2))} / {_esc(_fmt_num(roe_cap.get('ppl_lcb'), 2))}</strong>
+                  <span class="kpi-hint">기준선 ROE 5% · 1.0 이상 양호, 0.5 미만 불안</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">ROE 최근 / LCL / UCL</span>
+                  <span class="kpi-label">ROE 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">{_esc(_fmt_num(roe_spc.get('latest_value'), 1, '%'))} / {_esc(_fmt_num(roe_spc.get('lcl_base'), 1, '%'))} / {_esc(_fmt_num(roe_spc.get('ucl_base'), 1, '%'))}</strong>
+                  <span class="kpi-hint">LCL 미만은 급락 이탈 · UCL 초과는 단기 과열 점검</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 P_pl / 하방 / LCB</span>
+                  <span class="kpi-label">배당 방어력 커버리지 (P_pl / 하방 / LCB)</span>
                   <strong class="kpi-val">{_esc(_fmt_num(cov_cap.get('ppl'), 2))} / {_esc(_fmt_num(cov_cap.get('ppl_down'), 2))} / {_esc(_fmt_num(cov_cap.get('ppl_lcb'), 2))}</strong>
+                  <span class="kpi-hint">기준선 1.0배(이익≥배당) · 1.0 이상 안전</span>
                 </div>
                 <div class="kpi">
-                  <span class="kpi-label">커버리지 최근 / LCL / UCL</span>
+                  <span class="kpi-label">커버리지 최근값 / 정상 하한(LCL) / 상한(UCL)</span>
                   <strong class="kpi-val">{_esc(_fmt_num(cov_spc.get('latest_value'), 2, 'x'))} / {_esc(_fmt_num(cov_spc.get('lcl_base'), 2, 'x'))} / {_esc(_fmt_num(cov_spc.get('ucl_base'), 2, 'x'))}</strong>
+                  <span class="kpi-hint">1배 미만이면 번 돈보다 배당을 더 많이 주는 상태</span>
                 </div>
               </div>
+              <p class="chart-guide-line">차트 읽는 법: <strong>왼쪽 2개</strong>는 동종 업종 중앙값 대비 격차(막대가 아래로 내려가면 이 회사만의 약세), <strong>오른쪽 2개</strong>는 과거 평소 변동 범위(점선 UCL·LCL) 이탈 여부입니다.</p>
               <div class="chart-grid">
                 <div class="chart-box">{roe_sector_svg}</div>
                 <div class="chart-box">{roe_spc_svg}</div>
@@ -637,8 +642,50 @@ def render_html_report(
       border-radius: 8px;
       padding: 8px 12px;
     }}
-    .kpi-label {{ display: block; font-size: 0.75rem; color: var(--muted); }}
+    .kpi-label {{ display: block; font-size: 0.75rem; color: var(--muted); font-weight: 600; }}
     .kpi-val {{ font-size: 0.92rem; color: var(--text); }}
+    .kpi-hint {{ display: block; font-size: 0.72rem; color: #64748b; margin-top: 2px; }}
+    .chart-guide-line {{ margin: 0 0 10px; font-size: 0.78rem; color: #475569; background: #f8fafc; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); }}
+    .guide-box {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid #0f766e;
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 20px;
+    }}
+    .guide-box summary {{
+      cursor: pointer;
+      font-weight: 800;
+      font-size: 0.98rem;
+      color: #0f766e;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }}
+    .guide-box summary::-webkit-details-marker {{ display: none; }}
+    .guide-box summary::after {{ content: "접기 ▲"; font-size: 0.78rem; font-weight: 600; color: var(--muted); }}
+    .guide-box:not([open]) summary::after {{ content: "펼치기 ▼"; }}
+    .guide-body {{ margin-top: 14px; font-size: 0.85rem; color: #334155; }}
+    .guide-grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }}
+    .guide-card {{
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }}
+    .guide-card h3 {{ margin: 0 0 6px; font-size: 0.88rem; color: #0f172a; }}
+    .guide-card p, .guide-card li {{ font-size: 0.81rem; line-height: 1.55; margin: 0 0 4px; }}
+    .guide-card ul {{ margin: 0; padding-left: 16px; }}
+    .guide-table {{ width: 100%; border-collapse: collapse; font-size: 0.81rem; margin-top: 8px; }}
+    .guide-table th, .guide-table td {{ padding: 7px 9px; border-bottom: 1px solid var(--border); white-space: normal; vertical-align: top; }}
+    .guide-table th {{ background: #f1f5f9; color: #334155; }}
     .chart-grid {{
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
@@ -666,7 +713,7 @@ def render_html_report(
   <main class="container">
     <section class="hero">
       <h1>{_esc(title)}</h1>
-      <p>재무 시계열(ROE · 배당커버리지)의 공정능력(P_pl / 하방 P_pl / 95% LCB), 섹터 잔차 분리, Phase I/II I-MR 관리도 진단</p>
+      <p>제조업 품질관리(SPC · 통계적 공정관리)를 기업 재무제표에 적용해, <strong>배당 유지 체력 · 실적 정점(피크아웃) 함정 · 업황 침체 vs 개별 부실</strong>을 한눈에 진단하는 리포트입니다.</p>
       <div class="meta-row">
         <span class="meta-pill">소스: {_esc(source)}</span>
         <span class="meta-pill">기준 시점: {_esc(as_of)}</span>
@@ -675,6 +722,86 @@ def render_html_report(
         {stale_badge}
       </div>
     </section>
+
+    <details class="guide-box" open>
+      <summary>처음 보는 사람을 위한 1분 읽는 법 · 용어 &amp; 피크아웃 해석 가이드</summary>
+      <div class="guide-body">
+        <div class="guide-grid">
+          <div class="guide-card">
+            <h3>1. 이 리포트가 답해주는 3가지 질문</h3>
+            <ul>
+              <li><strong>배당 체력:</strong> 이 회사가 앞으로도 배당을 안 깎고 줄 만큼 이익이 안정적인가? (<code>ROE</code> · <code>배당커버리지</code>)</li>
+              <li><strong>피크아웃 함정:</strong> 지금 실적이 좋아 보여도, 경기 꼭지(정점)에서 사서 물릴 위험은 없는가? (<code>PEAKOUT</code>)</li>
+              <li><strong>원인 분리:</strong> 실적이 흔들릴 때 업황 전체 탓인가, 이 회사만 나쁜 단품 불량인가? (<code>업종 잔차</code>)</li>
+            </ul>
+          </div>
+          <div class="guide-card">
+            <h3>2. 피크아웃 경보 vs 우량 복리주 구분 원리</h3>
+            <ul>
+              <li><strong>과열 피크아웃(OVEREXTENDED):</strong> 과거에 이익이 낮았던 경기민감주가 최근 ROE가 평소 상한(UCL)을 뚫고 급등하며 변동성이 커진 상태 → <em>“고점 매수 주의”</em></li>
+              <li><strong>정점 꺾임(ROLLOVER):</strong> 최근 1~2기 정점 이후 급락하며 안전여유도(P_pl)가 빠르게 무너지는 상태 → <em>“실적 하락 초입 경보”</em></li>
+              <li><strong>우량 복리주(Steady Compounder):</strong> 과거 내내 ROE가 높고 흔들림이 적은 기업은 일시적 호황에도 피크아웃 오경보를 차단합니다.</li>
+            </ul>
+          </div>
+          <div class="guide-card">
+            <h3>3. 신호등 4단계 &amp; 바로 할 행동</h3>
+            <ul>
+              <li><span class="badge" style="color:#15803d;background:#dcfce7;">안정</span> 평소 범위 내에서 안전하게 유지 → 보유·분할 매수 검토</li>
+              <li><span class="badge" style="color:#b45309;background:#fef3c7;">주의</span> 안전여유도 1.0 미만, 3기 연속 하락, 무배당 전환 등 → <code>21번(본업바닥)</code>·<code>05번(공시)</code> 확인</li>
+              <li><span class="badge" style="color:#c2410c;background:#ffedd5;">피크아웃 경보</span> 경기 정점 과열·꺾임 신호 → 추격 매수 금지, <code>21번</code>으로 기대감 과열 점검</li>
+              <li><span class="badge" style="color:#b91c1c;background:#fee2e2;">하한 이탈</span> 평소 하한(LCL) 붕괴 또는 자본잠식 → <code>18번(배당삭감 전조)</code>·<code>05번</code> 즉시 점검</li>
+            </ul>
+          </div>
+        </div>
+
+        <table class="guide-table" aria-label="핵심 지표 쉬운 해설표">
+          <thead>
+            <tr>
+              <th style="width:18%;">지표 이름</th>
+              <th style="width:44%;">쉬운 뜻 (비유)</th>
+              <th style="width:38%;">해석 기준</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>ROE (자기자본이익률)</strong></td>
+              <td>회사가 자기 돈 100원으로 1년에 얼마를 벌었는지 보여주는 수익성 지표</td>
+              <td>최소 하한 기준(LSL) <strong>5.0%</strong> 이상 유지가 목표</td>
+            </tr>
+            <tr>
+              <td><strong>배당커버리지 (EPS/DPS)</strong></td>
+              <td>1주당 번 돈(EPS)으로 배당금(DPS)을 몇 배나 감당할 수 있는지 보여주는 방어력</td>
+              <td>최소 기준 <strong>1.0x</strong> (1배 미만이면 번 돈보다 배당을 더 주는 적자배당 상태)</td>
+            </tr>
+            <tr>
+              <td><strong>P_pl (안전여유도)</strong></td>
+              <td>평균 실적이 최소 기준선(LSL)보다 평소 흔들림(3σ) 대비 얼마나 여유 있게 떨어져 있는가</td>
+              <td><strong>1.0 이상</strong> 안정 · <strong>0.5~1.0</strong> 관찰 · <strong>0.5 미만</strong> 불안정</td>
+            </tr>
+            <tr>
+              <td><strong>하방 P_pl / 95% LCB</strong></td>
+              <td><strong>하방 P_pl</strong>은 위로 잘 번 해는 벌점 주지 않고 <em>아래로 빠진 흔들림만</em> 계산. <strong>LCB</strong>는 연수가 적을 때 보수적으로 낮춰 잡은 하한치</td>
+              <td>하방 P_pl &gt; 일반 P_pl이면 우상향 성향. LCB까지 양수면 보수적으로도 안전</td>
+            </tr>
+            <tr>
+              <td><strong>CL / LCL / UCL (관리도)</strong></td>
+              <td>과거 데이터로 계산한 평소 평균(CL)과 정상 변동 범위(하한 LCL ~ 상한 UCL)</td>
+              <td>최근 점이 <strong>LCL 아래</strong>로 빠지면 비정상 급락, <strong>UCL 위</strong>면 단기 과열 점검</td>
+            </tr>
+            <tr>
+              <td><strong>업종 잔차 · 시장 폴백</strong></td>
+              <td><code>내 종목 - 동종 업종 중앙값</code>. 동종 기업이 3개 미만이면 전체 시장 중앙값(<code>시장 폴백</code>)으로 비교</td>
+              <td>잔차가 <strong>(-)</strong>로 벌어지면 업황 탓이 아니라 <em>이 회사만의 약세</em> 신호</td>
+            </tr>
+            <tr>
+              <td><strong>부분 진단 / 데이터 부족</strong></td>
+              <td>통계 왜곡을 막기 위해 유효 연수가 <strong>5기 미만</strong>인 지표는 억지로 점수를 내지 않음</td>
+              <td><code>▲</code>/<code>▼</code> 표시는 극단값이 차트 상·하한에 표시됨을 뜻함(마우스 올리면 원값 표시)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
 
     <section class="table-wrap" aria-label="진단 요약표">
       <table>
