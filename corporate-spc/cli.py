@@ -37,6 +37,24 @@ DEFAULT_PIT_PATH = _PKG_DIR.parent / "dividend-backtest" / "data" / "kr_fundamen
 DEFAULT_OUTPUT_PATH = _PKG_DIR / "output" / "spc_report.html"
 
 
+def load_watchlist_tickers(path: Path) -> list[str]:
+    """Load ordered normalized tickers from a watchlist JSON array (docs/data/watchlist.json)."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Watchlist file not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise ValueError("Watchlist JSON must be an array of stock objects or ticker strings.")
+    tickers: list[str] = []
+    for item in data:
+        if isinstance(item, str) and item.strip():
+            tickers.append(normalize_ticker(item))
+        elif isinstance(item, dict):
+            raw = item.get("dart_stock_code") or item.get("stock_code") or item.get("ticker")
+            if raw is not None and str(raw).strip():
+                tickers.append(normalize_ticker(str(raw)))
+    return tickers
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Corporate SPC Lite — Fundamental Time-Series SPC Diagnostic Report Generator"
@@ -58,6 +76,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="Comma-separated ticker list (defaults to 5 PIT sample tickers for pit, or all tickers for csv/jsonl)",
+    )
+    parser.add_argument(
+        "--from-watchlist",
+        dest="from_watchlist",
+        type=Path,
+        default=None,
+        help="Optional watchlist JSON path (e.g. docs/data/watchlist.json) to diagnose its tickers",
     )
     parser.add_argument(
         "--as-of",
@@ -138,6 +163,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             for tok in args.tickers.split(",")
             if tok.strip()
         ]
+    elif args.from_watchlist is not None:
+        try:
+            requested = load_watchlist_tickers(args.from_watchlist)
+        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 1
     elif args.source == "pit":
         requested = list(DEFAULT_PIT_TICKERS)
     else:
