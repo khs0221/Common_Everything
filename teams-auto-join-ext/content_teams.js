@@ -3,7 +3,7 @@
   let isRunning = false;
 
   function isVisible(el) {
-    if (!el) return false;
+    if (!el || !el.isConnected) return false;
     const rect = el.getBoundingClientRect();
     const style = window.getComputedStyle(el);
     if (
@@ -29,6 +29,26 @@
     return false;
   }
 
+  function isInteractable(el) {
+    if (!el || !el.isConnected) return false;
+    if (isVisible(el)) return true;
+    // Under Win+L lock screen or minimized window Chrome may report 0x0 rects while occluded
+    if (document.hidden) {
+      if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      if (style.opacity === "0") {
+        if (el.tagName === "INPUT" && (el.type === "checkbox" || el.getAttribute("role") === "switch") && el.parentElement) {
+          const pStyle = window.getComputedStyle(el.parentElement);
+          return pStyle.display !== "none" && pStyle.visibility !== "hidden";
+        }
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
   function findFirstVisible(selectors, root = document) {
     for (const sel of selectors) {
       let nodes;
@@ -38,7 +58,7 @@
         continue;
       }
       for (const el of nodes) {
-        if (isVisible(el)) return el;
+        if (isInteractable(el)) return el;
       }
     }
     return null;
@@ -47,7 +67,7 @@
   function findClickableByText(keywords, root = document, selector = 'button, a, [role="button"], [role="menuitem"], [role="tab"]') {
     const nodes = root.querySelectorAll(selector);
     for (const el of nodes) {
-      if (!isVisible(el)) continue;
+      if (!isInteractable(el)) continue;
       const txt = (
         (el.innerText || "") +
         " " +
@@ -80,6 +100,38 @@
 
   function log(level, message) {
     chrome.runtime.sendMessage({ type: "CONTENT_LOG", level, message }).catch(() => {});
+  }
+
+  function isSameAutoJoin(latest, current) {
+    if (!latest || !current) return false;
+    return (
+      latest.meetingId === current.meetingId &&
+      Number(latest.attempt ?? 0) === Number(current.attempt ?? 0)
+    );
+  }
+
+  function isStrictInCall() {
+    const strictSelectors = [
+      '[data-tid="hangup-main-btn"]',
+      "#hangup-button",
+      '[data-tid="call-duration"]',
+      '[data-tid="calling-unified-bar"]'
+    ];
+    for (const sel of strictSelectors) {
+      const el = document.querySelector(sel);
+      if (el && isInteractable(el)) return true;
+    }
+    return false;
+  }
+
+  function countNonEmptyButtons() {
+    let n = 0;
+    const btns = document.querySelectorAll("button");
+    for (const b of btns) {
+      const t = (b.innerText || b.getAttribute("aria-label") || "").trim();
+      if (t) n += 1;
+    }
+    return n;
   }
 
   function detectMediaIsOn(el) {
@@ -175,7 +227,7 @@
   function findJoinByIdDialog() {
     const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], .fui-DialogSurface, .fui-PopoverSurface');
     for (const dlg of dialogs) {
-      if (!isVisible(dlg)) continue;
+      if (!isInteractable(dlg)) continue;
       const txt = (dlg.innerText || "").toLowerCase();
       if (
         txt.includes("id로 참가") ||
@@ -224,8 +276,55 @@
     );
     if (explicit) return explicit;
     if (root !== document) {
-      const inputs = Array.from(root.querySelectorAll('input[type="text"], input[type="password"], input:not([type])')).filter(isVisible);
+      const inputs = Array.from(root.querySelectorAll('input[type="text"], input[type="password"], input:not([type])')).filter(isInteractable);
       if (inputs.length >= 2) return inputs[1];
+    }
+    return null;
+  }
+
+  function detectJoinDialogError(root) {
+    if (!root) return "";
+    const candidates = root.querySelectorAll('[role="alert"], [aria-live="assertive"], [class*="error" i], [data-tid*="error" i]');
+    for (const el of candidates) {
+      const txt = (el.innerText || "").trim();
+      if (
+        txt &&
+        /(?:올바르지\s*않|잘못된|찾을\s*수\s*없|일치하지\s*않|invalid|incorrect|check\s+the\s+meeting\s+id|couldn't\s+find|wrong\s+passcode)/i.test(txt)
+      ) {
+        return txt.slice(0, 120);
+      }
+    }
+    return "";
+  }
+
+  function findJoinDialogSubmitButton(submitRoot) {
+    const explicit = findFirstVisible(
+      [
+        '[data-tid*="join-with-id-submit"]',
+        '[data-tid*="joinByIdSubmit"]',
+        'button[type="submit"]'
+      ],
+      submitRoot
+    );
+    if (explicit) return explicit;
+
+    const preferredKeywords = ["id로 모임 참가", "모임 참가", "회의 참가", "join a meeting", "join meeting"];
+    const btn = findClickableByText(preferredKeywords, submitRoot, 'button, [role="button"]');
+    if (btn) return btn;
+
+    // Only allow generic "참가"/"join" when strictly scoped inside a dialog/form (never page-wide toolbar)
+    if (submitRoot && submitRoot !== document) {
+      const nodes = submitRoot.querySelectorAll('button, [role="button"]');
+      for (const el of nodes) {
+        if (!isInteractable(el)) continue;
+        const txt = ((el.innerText || "") + " " + (el.getAttribute("aria-label") || "")).trim().toLowerCase();
+        if (!txt || txt.includes("취소") || txt.includes("닫기") || txt.includes("cancel") || txt.includes("close")) {
+          continue;
+        }
+        if (txt === "참가" || txt === "join" || txt.includes("join with an id") || txt.includes("모임 참가")) {
+          return el;
+        }
+      }
     }
     return null;
   }
@@ -237,14 +336,20 @@
 
     let clickedCalendar = false;
     let clickedJoinWithId = false;
+    let shellOnlySince = 0;
     const deadline = Date.now() + 45000;
 
     while (Date.now() < deadline) {
-      // Check if pre-join button is already visible
+      const latest = await chrome.storage.local.get("activeAutoJoin");
+      if (!isSameAutoJoin(latest.activeAutoJoin, activeAutoJoin)) {
+        return { ok: false, aborted: true };
+      }
+
+      // Already on pre-join screen or already inside call
       const prejoinBtn =
         findFirstVisible(['[data-tid="prejoin-join-button"]']) ||
-        findClickableByText(["지금 참가", "join now"]);
-      if (prejoinBtn) return true;
+        findClickableByText(["지금 참가", "join now"], document, 'button, [role="button"]');
+      if (prejoinBtn || isStrictInCall()) return { ok: true };
 
       // Step 3: Check if Join-by-ID modal/inputs are already open
       const dlg = findJoinByIdDialog();
@@ -252,12 +357,19 @@
       const idInput = findMeetingIdInput(searchRoot);
 
       if (idInput) {
+        shellOnlySince = 0;
+        const submitRoot =
+          dlg ||
+          idInput.closest('[role="dialog"], [role="alertdialog"], form, .fui-DialogSurface, .fui-PopoverSurface') ||
+          document;
+
         idInput.focus();
         setNativeInputValue(idInput, cleanCode);
         log("INFO", `[${title}] Teams 내부 회의 ID 입력 완료`);
 
+        let passInput = null;
         if (passcode) {
-          const passInput = findPasscodeInput(searchRoot);
+          passInput = findPasscodeInput(submitRoot);
           if (passInput) {
             passInput.focus();
             setNativeInputValue(passInput, passcode);
@@ -265,30 +377,53 @@
           }
         }
 
-        await sleep(500);
+        await sleep(600);
 
-        const submitBtn =
-          findFirstVisible(
-            [
-              '[data-tid*="join-with-id-submit"]',
-              '[data-tid*="joinByIdSubmit"]',
-              'button[type="submit"]'
-            ],
-            searchRoot
-          ) ||
-          findClickableByText(
-            ["ID로 모임 참가", "모임 참가", "회의 참가", "join with an id", "join meeting", "참가"],
-            searchRoot,
-            'button, [role="button"]'
-          );
-
+        const submitBtn = findJoinDialogSubmitButton(submitRoot);
         if (submitBtn && !submitBtn.disabled) {
           submitBtn.click();
-          activeAutoJoin.idSubmitted = true;
-          await chrome.storage.local.set({ activeAutoJoin });
-          log("INFO", `[${title}] '모임 참가' 클릭 완료, 대기 화면 이동 중...`);
-          await sleep(2000);
-          return true;
+          log("INFO", `[${title}] '모임 참가' 클릭 완료, 대기 화면 이동 확인 중...`);
+
+          // Verify the dialog actually closed or navigated to pre-join (up to 4s)
+          for (let i = 0; i < 8; i += 1) {
+            await sleep(500);
+            const pj =
+              findFirstVisible(['[data-tid="prejoin-join-button"]']) ||
+              findClickableByText(["지금 참가", "join now"], document, 'button, [role="button"]');
+            if (pj || isStrictInCall()) {
+              activeAutoJoin.idSubmitted = true;
+              await chrome.storage.local.set({ activeAutoJoin });
+              return { ok: true };
+            }
+            const curDlg = findJoinByIdDialog();
+            const curInput = findMeetingIdInput(curDlg || document);
+            if (!curDlg && !curInput) {
+              activeAutoJoin.idSubmitted = true;
+              await chrome.storage.local.set({ activeAutoJoin });
+              return { ok: true };
+            }
+            const errTxt = detectJoinDialogError(curDlg || submitRoot);
+            if (errTxt) {
+              return { ok: false, fatal: true, error: `회의 ID/암호 오류: ${errTxt}` };
+            }
+            // Retry Enter + click once at 2.0s if dialog still hasn't reacted
+            if (i === 3) {
+              const targetInput = passInput || idInput;
+              try {
+                targetInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+                targetInput.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+              } catch (_) {}
+              const retryBtn = findJoinDialogSubmitButton(curDlg || submitRoot);
+              if (retryBtn && !retryBtn.disabled) {
+                retryBtn.click();
+              }
+            }
+          }
+
+          // Dialog is still open after submit attempt -> loop will re-check or let retry handle it
+          log("WARN", `[${title}] '모임 참가' 클릭 후 입력창이 닫히지 않아 재확인합니다.`);
+          await sleep(1000);
+          continue;
         }
       }
 
@@ -303,6 +438,7 @@
           findClickableByText(["# id로 참가", "id로 참가", "id로 모임 참가", "join with an id"]);
 
         if (joinIdBtn) {
+          shellOnlySince = 0;
           clickedJoinWithId = true;
           joinIdBtn.click();
           log("INFO", `[${title}] 'ID로 참가' 버튼 클릭`);
@@ -317,6 +453,7 @@
           'button[aria-haspopup="menu"], button[aria-expanded]'
         );
         if (meetDropdown) {
+          shellOnlySince = 0;
           meetDropdown.click();
           await sleep(800);
           const menuItem = findClickableByText(
@@ -345,6 +482,7 @@
           ]) || findClickableByText(["일정", "캘린더", "calendar"], document, 'button, a, [role="tab"]');
 
         if (calBtn) {
+          shellOnlySince = 0;
           clickedCalendar = true;
           calBtn.click();
           log("INFO", `[${title}] Teams '일정(캘린더)' 메뉴로 이동`);
@@ -353,10 +491,23 @@
         }
       }
 
+      // Early-detect M365 shell-only stall (e.g. only "Office 앱 시작 관리자 열기" rendered while hidden)
+      if (countNonEmptyButtons() <= 3) {
+        if (!shellOnlySince) shellOnlySince = Date.now();
+        if (Date.now() - shellOnlySince >= 30000) {
+          return {
+            ok: false,
+            error: `Teams 일정 화면 로딩 멈춤(상단 바만 표시됨, 상태: ${document.visibilityState})`
+          };
+        }
+      } else {
+        shellOnlySince = 0;
+      }
+
       await sleep(1000);
     }
 
-    return false;
+    return { ok: false, error: "Teams 일정 화면에서 'ID로 참가' 입력창을 찾지 못했습니다." };
   }
 
   async function runAutoJoin() {
@@ -366,17 +517,21 @@
     if (Date.now() > activeAutoJoin.expiresAt) return;
 
     isRunning = true;
+    const attempt = Number(activeAutoJoin.attempt ?? 0);
     try {
       const title = activeAutoJoin.title || "회의";
 
       // If joining by ID inside Teams web and not submitted yet (top frame only)
       if (window.top === window && activeAutoJoin.joinMode === "id" && !activeAutoJoin.idSubmitted) {
-        const ok = await runJoinByIdInTeams(activeAutoJoin);
-        if (!ok) {
+        const idRes = await runJoinByIdInTeams(activeAutoJoin);
+        if (idRes.aborted) return;
+        if (!idRes.ok) {
           chrome.runtime.sendMessage({
             type: "JOIN_FAILED",
             meetingId: activeAutoJoin.meetingId,
-            error: "Teams 일정 화면에서 'ID로 참가' 입력창을 찾지 못했습니다."
+            attempt,
+            fatal: Boolean(idRes.fatal),
+            error: idRes.error || "Teams 일정 화면에서 'ID로 참가' 입력창을 찾지 못했습니다."
           });
           return;
         }
@@ -385,10 +540,25 @@
       // Wait for pre-join screen and click Join now with mic/camera OFF
       const deadline = Date.now() + 90000;
       let clickedContinueWeb = false;
+      let clickedReloadPrompt = false;
+      let shellOnlySince = 0;
 
       while (Date.now() < deadline) {
         const latest = await chrome.storage.local.get("activeAutoJoin");
-        if (!latest.activeAutoJoin || latest.activeAutoJoin.meetingId !== activeAutoJoin.meetingId) {
+        if (!isSameAutoJoin(latest.activeAutoJoin, activeAutoJoin)) {
+          return;
+        }
+
+        // If already inside the meeting call (e.g. entered from another frame or fast redirect), succeed immediately
+        const prejoinCheck =
+          findFirstVisible(['[data-tid="prejoin-join-button"]']) ||
+          findClickableByText(["지금 참가", "join now"], document, 'button, [role="button"]');
+        if (!prejoinCheck && isStrictInCall()) {
+          chrome.runtime.sendMessage({
+            type: "JOIN_SUCCESS",
+            meetingId: activeAutoJoin.meetingId,
+            attempt
+          });
           return;
         }
 
@@ -398,11 +568,15 @@
             findClickableByText([
               "이 브라우저에서 계속",
               "브라우저에서 계속",
+              "웹 앱 대신 사용",
+              "웹에서 계속",
               "continue on this browser",
-              "join on the web instead"
+              "join on the web instead",
+              "use the web app instead"
             ]);
           if (webBtn) {
             clickedContinueWeb = true;
+            shellOnlySince = 0;
             webBtn.click();
             log("INFO", `[${title}] '브라우저에서 계속' 클릭`);
             await sleep(2000);
@@ -415,26 +589,29 @@
           "continue without audio or video"
         ]);
         if (dismissBtn) {
+          shellOnlySince = 0;
           dismissBtn.click();
           await sleep(800);
           continue;
         }
 
-        let joinBtn =
-          findFirstVisible(['[data-tid="prejoin-join-button"]']) ||
-          findClickableByText(["지금 참가", "join now"], document, 'button, [role="button"]');
-
-        // Under Win+L lock screen Chrome may report 0x0 rects while occluded; fall back to DOM presence for explicit prejoin button
-        if (!joinBtn && document.hidden) {
-          const rawBtn = document.querySelector('[data-tid="prejoin-join-button"]');
-          if (rawBtn) {
-            const st = window.getComputedStyle(rawBtn);
-            if (st.display !== "none" && st.visibility !== "hidden") {
-              joinBtn = rawBtn;
-            }
+        if (!clickedReloadPrompt) {
+          const reloadBtn = findClickableByText(
+            ["다시 로드", "다시 시도", "reload", "try again"],
+            document,
+            'button, [role="button"]'
+          );
+          if (reloadBtn) {
+            clickedReloadPrompt = true;
+            shellOnlySince = 0;
+            reloadBtn.click();
+            log("INFO", `[${title}] 안내 화면 '다시 시도/로드' 클릭`);
+            await sleep(2000);
+            continue;
           }
         }
 
+        const joinBtn = prejoinCheck;
         if (joinBtn && !joinBtn.disabled) {
           await setMediaToggle(
             [
@@ -477,12 +654,30 @@
 
           await sleep(600);
           joinBtn.click();
+          await sleep(800);
+          // Safety second click if button remained interactive (rare swallowed click while hidden)
+          if (joinBtn.isConnected && !joinBtn.disabled && !isStrictInCall()) {
+            joinBtn.click();
+          }
 
           chrome.runtime.sendMessage({
             type: "JOIN_SUCCESS",
-            meetingId: activeAutoJoin.meetingId
+            meetingId: activeAutoJoin.meetingId,
+            attempt
           });
           return;
+        }
+
+        // Detect M365 top-bar-only stall (e.g. only "Office 앱 시작 관리자 열기" after submit) early so background retries with reload
+        if (window.top === window) {
+          if (countNonEmptyButtons() <= 3) {
+            if (!shellOnlySince) shellOnlySince = Date.now();
+            if (Date.now() - shellOnlySince >= 35000) {
+              break;
+            }
+          } else {
+            shellOnlySince = 0;
+          }
         }
 
         await sleep(1000);
@@ -490,16 +685,22 @@
 
       // Only report failure from top frame so sub-frames don't prematurely abort
       if (window.top === window) {
+        const latest = await chrome.storage.local.get("activeAutoJoin");
+        if (!isSameAutoJoin(latest.activeAutoJoin, activeAutoJoin)) return;
         const vis = document.visibilityState;
-        const btnSample = Array.from(document.querySelectorAll("button"))
+        const allBtnLabels = Array.from(document.querySelectorAll("button"))
           .map((b) => (b.innerText || b.getAttribute("aria-label") || "").trim())
-          .filter(Boolean)
-          .slice(0, 8)
-          .join(", ");
+          .filter(Boolean);
+        const btnSample = allBtnLabels.slice(0, 8).join(", ");
+        const isShellStall = allBtnLabels.length <= 3;
+        const detail = isShellStall
+          ? `Teams 프리조인 화면 로딩 멈춤 (상태: ${vis}, 버튼 ${allBtnLabels.length}개: ${btnSample || "없음"})`
+          : `프리조인 화면('지금 참가' 버튼)이 나타나지 않았습니다. (상태: ${vis}, 버튼 ${allBtnLabels.length}개: ${btnSample || "없음"})`;
         chrome.runtime.sendMessage({
           type: "JOIN_FAILED",
           meetingId: activeAutoJoin.meetingId,
-          error: `프리조인 화면('지금 참가' 버튼)이 나타나지 않았습니다. (상태: ${vis}, 버튼: ${btnSample || "없음"})`
+          attempt,
+          error: detail
         });
       }
     } finally {

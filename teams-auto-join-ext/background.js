@@ -1,6 +1,8 @@
 const TEAMS_APP_URL = "https://teams.cloud.microsoft/";
 const NATIVE_HOST_NAME = "com.teamsautojoin.power";
-const AUTO_JOIN_TTL_MS = 5 * 60 * 1000; // 5 minutes window for auto-join flow
+const AUTO_JOIN_TTL_MS = 8 * 60 * 1000; // 8 minutes window for auto-join + retries
+const MAX_JOIN_RETRIES = 2;
+const JOIN_RETRY_DELAY_MS = 5000;
 const NATIVE_REQUEST_TIMEOUT_MS = 5000;
 const NATIVE_RECONNECT_BASE_MS = 1000;
 const NATIVE_RECONNECT_MAX_MS = 30000;
@@ -201,11 +203,14 @@ async function addLog(level, message) {
 }
 
 async function syncKeepAwake(meetings) {
+  const isJoining = meetings.some((m) => m.status === "joining");
   const hasActive = meetings.some((m) =>
     ["scheduled", "joining", "joined"].includes(m.status)
   );
   try {
-    if (hasActive) {
+    if (isJoining) {
+      chrome.power.requestKeepAwake("display");
+    } else if (hasActive) {
       chrome.power.requestKeepAwake("system");
     } else {
       chrome.power.releaseKeepAwake();
@@ -221,6 +226,7 @@ async function saveMeetings(meetings) {
 async function scheduleAlarmsForMeeting(meeting) {
   await chrome.alarms.clear(`join_${meeting.id}`);
   await chrome.alarms.clear(`leave_${meeting.id}`);
+  await chrome.alarms.clear(`retry_${meeting.id}`);
 
   if (meeting.status === "scheduled") {
     const startMs = new Date(meeting.startTime).getTime();
@@ -345,6 +351,29 @@ async function findExistingTeamsTab() {
   return tabs[0];
 }
 
+async function bringTabToFront(tab) {
+  if (!tab || !tab.id) return;
+  try {
+    await chrome.tabs.update(tab.id, { active: true, autoDiscardable: false });
+  } catch (_) {
+    try {
+      await chrome.tabs.update(tab.id, { active: true });
+    } catch (_) {}
+  }
+  if (tab.windowId) {
+    try {
+      const win = await chrome.windows.get(tab.windowId);
+      if (win && win.state === "minimized") {
+        await chrome.windows.update(tab.windowId, { state: "normal", focused: true });
+      } else {
+        await chrome.windows.update(tab.windowId, { focused: true });
+      }
+    } catch (_) {
+      chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    }
+  }
+}
+
 async function startAutoJoinInTab(tabId) {
   try {
     await chrome.tabs.sendMessage(tabId, { type: "START_AUTO_JOIN" });
@@ -352,7 +381,7 @@ async function startAutoJoinInTab(tabId) {
     // Content script wasn't loaded yet (e.g., tab opened before extension install/reload) -> inject directly
     try {
       await chrome.scripting.executeScript({
-        target: { tabId },
+        target: { tabId, allFrames: true },
         files: ["content_teams.js"]
       });
     } catch (err) {
@@ -361,18 +390,23 @@ async function startAutoJoinInTab(tabId) {
   }
 }
 
-async function triggerJoin(meetingId, isManual = false) {
+async function triggerJoin(meetingId, isManual = false, retryAttempt = 0) {
   const { meetings } = await getStore();
   const idx = meetings.findIndex((m) => m.id === meetingId);
   if (idx === -1) return { ok: false, error: "회의를 찾을 수 없습니다." };
 
   const meeting = meetings[idx];
   meeting.status = "joining";
-  meeting.statusMessage = isManual
-    ? "수동 즉시 입장 진행 중..."
-    : "예약 시간이 되어 자동 입장 중...";
+  meeting.retryAttempt = retryAttempt;
+  if (retryAttempt > 0) {
+    meeting.statusMessage = `자동 재시도 입장 중 (${retryAttempt}/${MAX_JOIN_RETRIES})...`;
+  } else {
+    meeting.statusMessage = isManual
+      ? "수동 즉시 입장 진행 중..."
+      : "예약 시간이 되어 자동 입장 중...";
+  }
 
-  if (!isManual) {
+  if (!isManual && retryAttempt === 0) {
     const nextItem = buildNextRecurrence(meeting);
     if (nextItem) {
       meetings.push(nextItem);
@@ -391,6 +425,7 @@ async function triggerJoin(meetingId, isManual = false) {
     cameraOn: Boolean(meeting.cameraOn),
     micOn: Boolean(meeting.micOn),
     idSubmitted: false,
+    attempt: retryAttempt,
     expiresAt: Date.now() + AUTO_JOIN_TTL_MS
   };
 
@@ -400,22 +435,44 @@ async function triggerJoin(meetingId, isManual = false) {
   let reusedTab = false;
 
   if (meeting.joinMode === "id") {
-    const existing = await findExistingTeamsTab();
-    if (existing) {
-      tab = await chrome.tabs.update(existing.id, { active: true });
-      if (existing.windowId) {
-        chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
-      }
+    const existing = retryAttempt < 2 ? await findExistingTeamsTab() : null;
+    if (existing && retryAttempt === 0 && !existing.discarded) {
+      tab = existing;
       reusedTab = true;
+      await bringTabToFront(existing);
       await startAutoJoinInTab(existing.id);
       await addLog("INFO", `[${meeting.title}] 열려 있는 Teams 탭에서 'ID로 참가' 시작 (${meeting.meetingCode})`);
+    } else if (existing && (retryAttempt === 1 || existing.discarded)) {
+      reusedTab = true;
+      await bringTabToFront(existing);
+      if ((existing.url || "") === TEAMS_APP_URL) {
+        await chrome.tabs.reload(existing.id, { bypassCache: true });
+        tab = existing;
+      } else {
+        tab = await chrome.tabs.update(existing.id, { url: TEAMS_APP_URL, active: true });
+      }
+      await addLog(
+        "INFO",
+        `[${meeting.title}] ${retryAttempt > 0 ? `[재시도 ${retryAttempt}/${MAX_JOIN_RETRIES}] ` : ""}Teams 탭을 새로고침하여 'ID로 참가' 재시작`
+      );
     } else {
       tab = await chrome.tabs.create({ url: TEAMS_APP_URL, active: true });
-      await addLog("INFO", `[${meeting.title}] Teams(${TEAMS_APP_URL}) 탭을 열어 'ID로 참가' 시작`);
+      await bringTabToFront(tab);
+      await addLog(
+        "INFO",
+        `[${meeting.title}] ${retryAttempt > 0 ? `[재시도 ${retryAttempt}/${MAX_JOIN_RETRIES}] ` : ""}새 Teams(${TEAMS_APP_URL}) 탭을 열어 'ID로 참가' 시작`
+      );
     }
   } else {
+    if (retryAttempt > 0 && meeting.tabId && !meeting.reusedTab) {
+      chrome.tabs.remove(meeting.tabId).catch(() => {});
+    }
     tab = await chrome.tabs.create({ url: meeting.url, active: true });
-    await addLog("INFO", `[${meeting.title}] 회의 링크 입장 탭 오픈`);
+    await bringTabToFront(tab);
+    await addLog(
+      "INFO",
+      `[${meeting.title}] ${retryAttempt > 0 ? `[재시도 ${retryAttempt}/${MAX_JOIN_RETRIES}] ` : ""}회의 링크 입장 탭 오픈`
+    );
   }
 
   meeting.tabId = tab ? tab.id : null;
@@ -438,6 +495,7 @@ async function triggerLeave(meetingId, reason = "회의에서 퇴장했습니다
   meeting.tabId = null;
 
   await chrome.alarms.clear(`leave_${meeting.id}`);
+  await chrome.alarms.clear(`retry_${meeting.id}`);
   await saveMeetings(meetings);
 
   if (tabId) {
@@ -484,7 +542,15 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     const { meetings } = await getStore();
     const meeting = meetings.find((m) => m.id === meetingId);
     if (meeting && meeting.status === "scheduled") {
-      await triggerJoin(meetingId, false);
+      await triggerJoin(meetingId, false, 0);
+    }
+  } else if (alarm.name.startsWith("retry_")) {
+    const meetingId = alarm.name.slice(6);
+    const { meetings } = await getStore();
+    const meeting = meetings.find((m) => m.id === meetingId);
+    if (meeting && meeting.status === "joining") {
+      const nextAttempt = Number(meeting.retryAttempt || 1);
+      await triggerJoin(meetingId, false, nextAttempt);
     }
   } else if (alarm.name.startsWith("leave_")) {
     const meetingId = alarm.name.slice(6);
@@ -650,6 +716,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (target) {
         await chrome.alarms.clear(`join_${target.id}`);
         await chrome.alarms.clear(`leave_${target.id}`);
+        await chrome.alarms.clear(`retry_${target.id}`);
         if (target.tabId && !target.reusedTab && ["joining", "joined"].includes(target.status)) {
           chrome.tabs.remove(target.tabId).catch(() => {});
         }
@@ -662,7 +729,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === "JOIN_NOW") {
-      const res = await triggerJoin(msg.meetingId, true);
+      const res = await triggerJoin(msg.meetingId, true, 0);
       sendResponse(res);
       return;
     }
@@ -757,7 +824,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const { meetings } = await getStore();
       const meeting = meetings.find((m) => m.id === msg.meetingId);
       if (meeting) {
+        await chrome.alarms.clear(`retry_${meeting.id}`);
         meeting.status = "joined";
+        meeting.retryAttempt = 0;
         const mediaText = `카메라 ${meeting.cameraOn ? "ON" : "OFF"} · 마이크 ${meeting.micOn ? "ON" : "OFF"}`;
         meeting.statusMessage = meeting.endTime
           ? `회의 입장 완료 (${mediaText}) · ${meeting.endTime.slice(11)} 자동 퇴장`
@@ -774,14 +843,44 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === "JOIN_FAILED") {
-      const { meetings } = await getStore();
+      const { meetings, activeAutoJoin } = await getStore();
       const meeting = meetings.find((m) => m.id === msg.meetingId);
-      if (meeting) {
-        meeting.status = "failed";
-        meeting.statusMessage = msg.error || "입장 실패";
-        await saveMeetings(meetings);
-        await addLog("ERROR", `[${meeting.title}] 입장 실패: ${meeting.statusMessage}`);
+      if (!meeting || meeting.status !== "joining") {
+        sendResponse({ ok: true, ignored: true });
+        return;
       }
+      const msgAttempt = Number(msg.attempt ?? 0);
+      const curAttempt = activeAutoJoin && activeAutoJoin.meetingId === msg.meetingId
+        ? Number(activeAutoJoin.attempt ?? 0)
+        : Number(meeting.retryAttempt ?? 0);
+      if (activeAutoJoin && activeAutoJoin.meetingId === msg.meetingId && msgAttempt !== curAttempt) {
+        sendResponse({ ok: true, ignored: true });
+        return;
+      }
+
+      const reason = msg.error || "입장 실패";
+      if (!msg.fatal && curAttempt < MAX_JOIN_RETRIES) {
+        const nextAttempt = curAttempt + 1;
+        meeting.retryAttempt = nextAttempt;
+        meeting.statusMessage = `입장 재시도 대기 중 (${nextAttempt}/${MAX_JOIN_RETRIES})...`;
+        await chrome.storage.local.remove("activeAutoJoin");
+        await saveMeetings(meetings);
+        await chrome.alarms.create(`retry_${meeting.id}`, {
+          when: Date.now() + JOIN_RETRY_DELAY_MS
+        });
+        await addLog(
+          "WARN",
+          `[${meeting.title}] ${curAttempt + 1}차 시도 실패(${reason}) → ${Math.round(JOIN_RETRY_DELAY_MS / 1000)}초 후 자동 재시도 (${nextAttempt}/${MAX_JOIN_RETRIES})`
+        );
+        sendResponse({ ok: true, retrying: true });
+        return;
+      }
+
+      await chrome.alarms.clear(`retry_${meeting.id}`);
+      meeting.status = "failed";
+      meeting.statusMessage = reason;
+      await saveMeetings(meetings);
+      await addLog("ERROR", `[${meeting.title}] 입장 실패: ${meeting.statusMessage}`);
       await chrome.storage.local.remove("activeAutoJoin");
       sendResponse({ ok: true });
       return;
