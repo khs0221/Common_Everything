@@ -1,0 +1,47 @@
+name: Teams 자동 참석 크롬 확장 zip 배포
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "teams-auto-join-ext/**"
+      - ".github/workflows/teams-auto-join-ext-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: teams-auto-join-ext-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-zip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JS 문법 확인 및 zip 생성
+        run: |
+          node --check teams-auto-join-ext/background.js
+          node --check teams-auto-join-ext/content_teams.js
+          node --check teams-auto-join-ext/popup.js
+          python3 -c "import pathlib, zipfile; root = pathlib.Path('teams-auto-join-ext'); z = zipfile.ZipFile('teams-auto-join-ext.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=6); [z.write(p, p.relative_to(root).as_posix()) for p in sorted(root.rglob('*')) if p.is_file()]; z.close()"
+          ls -lh teams-auto-join-ext.zip
+
+      - name: GitHub Release 갱신(로그인 없이 zip 다운로드)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="teams-auto-join-ext-latest"
+          sha="${GITHUB_SHA:0:7}"
+          ver="$(python3 -c "import json; print(json.load(open('teams-auto-join-ext/manifest.json'))['version'])")"
+          notes="Teams 자동 회의 참석 크롬 확장 v${ver} (${sha}). GitHub 로그인 없이 바로 내려받아 압축을 풀고 chrome://extensions 에서 로드(또는 덮어쓰기 후 새로고침)한 뒤 팝업의 '연동 명령어 복사'로 install_host.ps1 을 1회 실행하십시오."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" teams-auto-join-ext.zip --clobber
+            gh release edit "$tag" --title "Teams 자동 참석 크롬 확장 최신본 (v${ver})" --notes "$notes"
+          else
+            gh release create "$tag" teams-auto-join-ext.zip --target "$GITHUB_SHA" --title "Teams 자동 참석 크롬 확장 최신본 (v${ver})" --notes "$notes"
+          fi
