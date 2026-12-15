@@ -522,9 +522,13 @@
     '[data-tid="call-duration"]',
     '[data-tid="calling-screen"]',
     '[data-tid="calling-stage"]',
+    '[data-tid="calling-unified-bar"]',
     '[data-tid="video-gallery"]',
+    '[data-tid="roster-button"]',
     'button[aria-label*="통화 끊기"]',
-    'button[aria-label*="Hang up" i]'
+    'button[aria-label*="Hang up" i]',
+    'button[aria-label*="나가기"]',
+    'button[aria-label*="Leave" i]'
   ];
 
   const SPEAKER_CONTAINER_SELECTORS = [
@@ -615,9 +619,37 @@
     return SELF_MARKER_REGEX.test(normalized);
   }
 
+  function isElementPresentOrVisible(el) {
+    if (!el || !el.isConnected) return false;
+    if (isVisible(el)) return true;
+    // Background tab, minimized window, or Win+L lock screen may report 0x0 rects
+    if (document.hidden) {
+      const style = window.getComputedStyle(el);
+      if (style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findFirstPresentOrVisible(selectors, root = document) {
+    for (const sel of selectors) {
+      let nodes;
+      try {
+        nodes = root.querySelectorAll(sel);
+      } catch (_) {
+        continue;
+      }
+      for (const el of nodes) {
+        if (isElementPresentOrVisible(el)) return el;
+      }
+    }
+    return null;
+  }
+
   function isInTeamsCall() {
     try {
-      return Boolean(findFirstVisible(CALL_ACTIVE_SELECTORS));
+      return Boolean(findFirstPresentOrVisible(CALL_ACTIVE_SELECTORS));
     } catch (_) {
       return false;
     }
@@ -625,7 +657,7 @@
 
   function getMeetingTitle() {
     try {
-      const titleEl = findFirstVisible([
+      const titleEl = findFirstPresentOrVisible([
         '[data-tid="call-title"]',
         '[data-tid="meeting-title"]'
       ]);
@@ -672,7 +704,7 @@
   }
 
   function isActiveSpeakingElement(el) {
-    if (!el || !isVisible(el)) return false;
+    if (!el || !isElementPresentOrVisible(el)) return false;
 
     // Exclude buttons, tooltips, dialogs, and menus
     if (el.matches(EXCLUDED_SPEAKER_ANCESTOR_SELECTOR) || el.closest(EXCLUDED_SPEAKER_ANCESTOR_SELECTOR)) {
@@ -690,6 +722,8 @@
 
     const isSpeakingAttr = (el.getAttribute("data-is-speaking") || "").toLowerCase();
     if (isSpeakingAttr === "false") return false;
+    const containerSpeakingAttr = (container.getAttribute("data-is-speaking") || "").toLowerCase();
+    if (containerSpeakingAttr === "false") return false;
 
     const cls = typeof el.className === "string" ? el.className.toLowerCase() : "";
     if (
@@ -709,6 +743,20 @@
       aria.includes("말하지 않는")
     ) {
       return false;
+    }
+
+    // New Teams keeps voice-level-stream-outline in DOM with transparent border/no shadow when idle
+    if (el.getAttribute("data-tid") === "voice-level-stream-outline" && isSpeakingAttr !== "true") {
+      const style = window.getComputedStyle(el);
+      const borderWidth = parseFloat(style.borderTopWidth || "0") || parseFloat(style.borderWidth || "0") || 0;
+      const transparentColor = (c) => !c || c === "transparent" || c === "rgba(0, 0, 0, 0)";
+      const hasVisibleBorder = borderWidth > 0 && !transparentColor(style.borderTopColor || style.borderColor);
+      const hasShadow = Boolean(style.boxShadow && style.boxShadow !== "none");
+      const hasOutline = Boolean(style.outlineStyle && style.outlineStyle !== "none" && !transparentColor(style.outlineColor));
+      const hasBg = !transparentColor(style.backgroundColor);
+      if (!hasVisibleBorder && !hasShadow && !hasOutline && !hasBg && el.children.length === 0) {
+        return false;
+      }
     }
 
     return true;
@@ -776,7 +824,7 @@
   }
 
   function startSpeakerObserver() {
-    let lastSpeakerKey = "";
+    let lastSpeakerKey = null;
     let lastSentAt = 0;
     let wasInCall = false;
 
@@ -804,22 +852,25 @@
       try {
         const inCall = isInTeamsCall();
         if (inCall) {
+          const enteredCall = !wasInCall;
           wasInCall = true;
           nextDelay = SPEAKER_POLL_ACTIVE_MS;
           const speakers = detectActiveSpeakers();
           const key = speakers.join("\u0000");
           const now = Date.now();
 
-          if (key !== lastSpeakerKey) {
+          // Always emit once on call entry so teams_speakers.jsonl creation & host health are verified immediately
+          if (enteredCall || key !== lastSpeakerKey) {
             emitSpeakerEvent(speakers);
           } else if (speakers.length > 0 && now - lastSentAt >= SPEAKER_HEARTBEAT_MS) {
             emitSpeakerEvent(speakers);
           }
         } else if (wasInCall) {
           wasInCall = false;
-          if (lastSpeakerKey !== "") {
+          if (lastSpeakerKey !== "" && lastSpeakerKey !== null) {
             emitSpeakerEvent([]);
           }
+          lastSpeakerKey = null;
         }
       } catch (_) {
         // Never interfere with Teams UI or auto-join flow

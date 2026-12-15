@@ -159,11 +159,14 @@ async function sendMsg(msg) {
 async function checkNativeHost() {
   const statusEl = document.getElementById("nativeHostStatus");
   const res = await sendMsg({ type: "PING_NATIVE_HOST" });
-  if (res && res.ok) {
-    statusEl.textContent = "PC 종료 연동됨 (준비 완료)";
+  if (res && res.ok && res.supports_speaker_log) {
+    statusEl.textContent = "연동됨 (PC 종료 + 화자 로그 준비 완료)";
     statusEl.style.color = "#22c55e";
+  } else if (res && res.ok) {
+    statusEl.textContent = "호스트 구버전 — 오른쪽 버튼으로 재등록 필요 (화자 로그 미지원)";
+    statusEl.style.color = "#f59e0b";
   } else {
-    statusEl.textContent = "PC 종료 미연동 (오른쪽 버튼으로 1회 등록)";
+    statusEl.textContent = "미연동 (오른쪽 버튼으로 1회 등록)";
     statusEl.style.color = "#f59e0b";
   }
 }
@@ -173,6 +176,26 @@ async function renderState() {
   const meetings = state.meetings || [];
   const logs = state.logs || [];
   cachedMeetings = meetings;
+
+  const spkEl = document.getElementById("speakerLogStatus");
+  if (spkEl) {
+    const st = state.speakerLogStatus;
+    if (st && st.lastError) {
+      spkEl.textContent = `화자 로그 오류: ${st.lastError}`;
+      spkEl.style.color = "#ef4444";
+    } else if (st && st.lastAt) {
+      const t = new Date(st.lastAt);
+      const ts = `${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`;
+      const names = Array.isArray(st.lastSpeakers) && st.lastSpeakers.length > 0
+        ? st.lastSpeakers.join(", ")
+        : "발언 대기";
+      spkEl.textContent = `화자 로그: ${ts} (${names}) · 총 ${st.count || 0}건 기록`;
+      spkEl.style.color = "#38bdf8";
+    } else {
+      spkEl.textContent = "화자 로그: 대기 중 (웹 Teams 통화 진입 시 자동 기록)";
+      spkEl.style.color = "#94a3b8";
+    }
+  }
 
   const banner = document.getElementById("shutdownBanner");
   const isShutdownPending = Number(state.shutdownScheduledUntil || 0) > Date.now();

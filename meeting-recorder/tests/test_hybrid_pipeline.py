@@ -226,3 +226,61 @@ def test_manual_b_enroll_speaker_from_result(tmp_path, monkeypatch):
     store = voiceprint.VoiceprintStore(data_dir=data_dir)
     profs = store.list_profiles()
     assert len(profs) == 1 and profs[0]["name"] == "박OO" and profs[0]["sample_count"] == 1
+
+
+def test_hybrid_partial_teams_propagates_name_to_uncovered_diarize_cluster(tmp_path, monkeypatch):
+    """Teams 로그가 일부 구간만 덮고 성문 유사도가 임계값 미만이어도, 같은 회의의 spkN 클러스터에 실명이 전파됩니다."""
+    _touch_diarize_models(monkeypatch, tmp_path)
+    folder = tmp_path / "meeting_hybrid_prop"
+    folder.mkdir()
+    mic = _write_dummy_wav(folder / MIC_FILE, 30.0)
+    loop = _write_dummy_wav(folder / LOOP_FILE, 30.0)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    base_epoch = 1700001000.0
+    log_file = data_dir / "teams_speakers.jsonl"
+    # 첫 발화(1~5초)만 Teams 로그에 잡히고, 두 번째 발화(16~20초)는 로그 누락
+    events = [
+        {"ts_ms": int((base_epoch + 1.0) * 1000), "speakers": ["Radim"]},
+        {"ts_ms": int((base_epoch + 5.5) * 1000), "speakers": []},
+    ]
+    log_file.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n", encoding="utf-8")
+
+    mic_segs = [Segment(0.0, 0.8, "시작합니다.", "ko")]
+    loop_segs = [
+        Segment(1.0, 5.0, "First part from Radim.", "en"),
+        Segment(16.0, 20.0, "Second part from Radim when log dropped.", "en"),
+    ]
+    _patch_audio_and_asr(monkeypatch, mic_segs, loop_segs, duration_s=30.0)
+
+    # 두 발화가 같은 화자 클러스터(spk1)로 묶였지만, 성문 벡터는 의도적으로 유사도 낮게(0.0) 반환
+    monkeypatch.setattr(
+        diarize,
+        "diarize_file",
+        lambda *a, **k: (
+            [Turn(1.0, 5.0, 0), Turn(16.0, 20.0, 0)],
+            {0: np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)},
+        ),
+    )
+    monkeypatch.setattr(diarize, "make_embedder", lambda *a, **k: object())
+    monkeypatch.setattr(
+        diarize,
+        "extract_embedding",
+        lambda emb, seg: np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32),
+    )
+
+    job = pipeline.Job(
+        folder=folder,
+        mic=mic,
+        loop=loop,
+        language="en",
+        meta={"started_epoch_s": base_epoch},
+        data_dir=data_dir,
+    )
+    res = pipeline.run(job)
+    transcript = res.outputs["transcript"].read_text(encoding="utf-8-sig")
+    assert "Radim: First part from Radim." in transcript
+    assert "Radim: Second part from Radim when log dropped." in transcript
+    assert "참석자 1" not in transcript
+

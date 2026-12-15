@@ -102,3 +102,32 @@ def test_match_segments_min_overlap_ratio_and_empty():
 
     empty = teams_log.match_segments_to_teams([], intervals)
     assert empty == {"assigned": {}, "uncovered": [], "coverage": 0.0, "clean_solo_spans": {}}
+
+
+def test_map_clusters_from_teams_propagates_pure_clusters():
+    from mrec.diarize import Turn
+
+    segments = [
+        (0.0, 4.0),   # spk1 -> Alice
+        (5.0, 9.0),   # spk1 -> (uncovered)
+        (10.0, 14.0), # spk2 -> Bob
+        (15.0, 17.0), # spk3 -> Alice 2s
+        (18.0, 20.0), # spk3 -> Bob 2s (혼합 50%: 전파 제외)
+    ]
+    turns = [
+        Turn(0.0, 9.0, 0),
+        Turn(10.0, 14.0, 1),
+        Turn(15.0, 20.0, 2),
+    ]
+    teams_assigned = {0: "Alice", 2: "Bob", 3: "Alice", 4: "Bob"}
+    mapped = teams_log.map_clusters_from_teams(segments, turns, teams_assigned)
+    assert mapped == {"spk1": "Alice", "spk2": "Bob"}
+
+
+def test_load_teams_intervals_default_max_gap_handles_background_throttle(tmp_path):
+    log = tmp_path / "teams_speakers.jsonl"
+    rec_start = 2000.0
+    _write_jsonl(log, [{"ts_ms": int((rec_start + 1.0) * 1000), "speakers": ["Alice"]}])
+    intervals = teams_log.load_teams_intervals(rec_start, 30.0, log_path=log)
+    assert intervals == [SpeakerInterval(1.0, 13.0, ("Alice",))]
+

@@ -181,13 +181,15 @@ async function getStore() {
     "meetings",
     "logs",
     "activeAutoJoin",
-    "shutdownScheduledUntil"
+    "shutdownScheduledUntil",
+    "speakerLogStatus"
   ]);
   return {
     meetings: Array.isArray(data.meetings) ? data.meetings : [],
     logs: Array.isArray(data.logs) ? data.logs : [],
     activeAutoJoin: data.activeAutoJoin || null,
-    shutdownScheduledUntil: data.shutdownScheduledUntil || 0
+    shutdownScheduledUntil: data.shutdownScheduledUntil || 0,
+    speakerLogStatus: data.speakerLogStatus || null
   };
 }
 
@@ -670,18 +672,42 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           speakers,
           meeting_title: typeof msg.meeting_title === "string" ? msg.meeting_title : ""
         });
+        const prev = (await chrome.storage.local.get("speakerLogStatus")).speakerLogStatus || {};
         if (!res.ok) {
+          const rawErr = res.error || "unknown";
+          const friendly =
+            rawErr === "unknown_action"
+              ? "호스트 구버전(install_host.ps1 재실행 필요)"
+              : rawErr;
+          await chrome.storage.local.set({
+            speakerLogStatus: {
+              ...prev,
+              lastError: friendly,
+              lastErrorAt: now
+            }
+          });
           if (!speakerNativeErrorLogged) {
             speakerNativeErrorLogged = true;
-            console.warn("[TeamsAutoJoin] Active speaker native logging unavailable:", res.error || "unknown");
+            console.warn("[TeamsAutoJoin] Active speaker native logging unavailable:", rawErr);
+            await addLog("WARN", `화자 로그 기록 실패: ${friendly}`);
           }
         } else {
           speakerNativeErrorLogged = false;
+          await chrome.storage.local.set({
+            speakerLogStatus: {
+              count: Number(prev.count || 0) + 1,
+              lastSpeakers: speakers,
+              lastAt: now,
+              lastError: null
+            }
+          });
         }
       } catch (err) {
+        const errMsg = err?.message || String(err);
         if (!speakerNativeErrorLogged) {
           speakerNativeErrorLogged = true;
-          console.warn("[TeamsAutoJoin] Active speaker native logging failed:", err?.message || String(err));
+          console.warn("[TeamsAutoJoin] Active speaker native logging failed:", errMsg);
+          await addLog("WARN", `화자 로그 기록 예외: ${errMsg}`);
         }
       }
       sendResponse({ ok: true });

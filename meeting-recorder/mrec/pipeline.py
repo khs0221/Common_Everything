@@ -565,12 +565,21 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
 
         # 5) 합치기·쓰기
         pr.step(7)
-        vp_name_map = {k: v[0] for k, v in vp_matched.items()} if vp_matched else None
+        vp_name_map: dict[str, str] = {k: v[0] for k, v in vp_matched.items()} if vp_matched else {}
+        if teams_assigned and turns:
+            from . import teams_log
+
+            teams_cluster_names = teams_log.map_clusters_from_teams(loop_out, turns, teams_assigned)
+            for spk_key, matched_name in teams_cluster_names.items():
+                vp_name_map[spk_key] = matched_name
+                names[spk_key] = matched_name
+            if teams_cluster_names:
+                log.info("웹 Teams 화자 → 클러스터 전파: %s", teams_cluster_names)
         loop_utts = merge.assign_speakers_hybrid(
             loop_out,
             turns=turns,
             teams_assigned=teams_assigned or None,
-            voiceprint_names=vp_name_map,
+            voiceprint_names=vp_name_map or None,
         )
         utts = merge.merge_tracks(merge.mic_utterances(mic_out), loop_utts)
 

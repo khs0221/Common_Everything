@@ -51,7 +51,14 @@ while ($null -ne ($msg = Read-NativeMessage)) {
     try {
         switch ($msg.action) {
             "ping" {
-                Send-NativeResponse @{ ok = $true; message = "connected" } $reqId
+                $speakerLogPath = Join-Path (Join-Path $env:LOCALAPPDATA "MeetingRecorder") "teams_speakers.jsonl"
+                Send-NativeResponse @{
+                    ok                   = $true
+                    message              = "connected"
+                    host_version         = 2
+                    supports_speaker_log = $true
+                    log_path             = $speakerLogPath
+                } $reqId
             }
             "shutdown" {
                 $delay = 60
@@ -79,9 +86,9 @@ while ($null -ne ($msg = Read-NativeMessage)) {
                 $logPath = Join-Path $logDir "teams_speakers.jsonl"
 
                 $tsMs = if ($null -ne $msg.ts_ms) { [int64]$msg.ts_ms } else { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
-                $speakers = @()
+                $speakers = [string[]]@()
                 if ($null -ne $msg.speakers) {
-                    $speakers = @($msg.speakers | ForEach-Object { [string]$_ })
+                    $speakers = [string[]]@($msg.speakers | ForEach-Object { [string]$_ } | Where-Object { $_.Trim().Length -gt 0 })
                 }
                 $meetingTitle = if ($null -ne $msg.meeting_title) { [string]$msg.meeting_title } else { "" }
 
@@ -90,7 +97,7 @@ while ($null -ne ($msg = Read-NativeMessage)) {
                     speakers      = $speakers
                     meeting_title = $meetingTitle
                 }
-                $line = $entry | ConvertTo-Json -Compress
+                $line = $entry | ConvertTo-Json -Depth 4 -Compress
 
                 $mutex = $null
                 $acquired = $false
@@ -131,7 +138,7 @@ while ($null -ne ($msg = Read-NativeMessage)) {
                     }
                 }
 
-                Send-NativeResponse @{ ok = $true } $reqId
+                Send-NativeResponse @{ ok = $true; log_path = $logPath } $reqId
             }
             default {
                 Send-NativeResponse @{ ok = $false; error = "unknown_action" } $reqId

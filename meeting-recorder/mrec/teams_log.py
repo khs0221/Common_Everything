@@ -55,13 +55,14 @@ def load_teams_intervals(
     rec_start_epoch_s: float,
     rec_duration_s: float,
     log_path: Path | None = None,
-    max_gap_s: float = 6.0,
+    max_gap_s: float = 12.0,
 ) -> list[SpeakerInterval]:
     """JSONL 로그에서 녹음 구간에 해당하는 상대 시각 화자 구간 목록을 만듭니다."""
     if rec_duration_s <= 0 or max_gap_s <= 0:
         return []
     path = Path(log_path) if log_path is not None else teams_log_path()
     if not path.is_file():
+        log.info("웹 Teams 화자 로그 없음(건너뜀): %s", path)
         return []
 
     win_start = float(rec_start_epoch_s) - _WINDOW_PAD_S
@@ -85,6 +86,7 @@ def load_teams_intervals(
             return []
 
     if not lines:
+        log.info("웹 Teams 화자 로그가 비어 있음: %s", path)
         return []
 
     for line in lines:
@@ -107,6 +109,7 @@ def load_teams_intervals(
         events.append((ts_s, speakers))
 
     if not events:
+        log.info("웹 Teams 화자 로그에 이 회의 시간대 이벤트가 없음(%s, 전체 %d줄)", path.name, len(lines))
         return []
 
     events.sort(key=lambda x: x[0])
@@ -192,3 +195,44 @@ def match_segments_to_teams(
         "coverage": coverage,
         "clean_solo_spans": clean_solo_spans,
     }
+
+
+def map_clusters_from_teams(
+    segments: list,
+    turns,
+    teams_assigned: dict[int, str],
+    min_purity: float = 0.70,
+) -> dict[str, str]:
+    """같은 회의에서 Teams 로그로 확인된 실명을 겹치는 오디오 화자 클러스터(spkN)로 전파합니다."""
+    if not segments or not turns or not teams_assigned:
+        return {}
+    from .merge import _turn_for_segment
+
+    votes: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for idx, t_name in teams_assigned.items():
+        if not isinstance(t_name, str) or not t_name.strip():
+            continue
+        if idx < 0 or idx >= len(segments):
+            continue
+        seg = segments[idx]
+        seg_s = float(seg.start) if hasattr(seg, "start") else float(seg[0])
+        seg_e = float(seg.end) if hasattr(seg, "end") else float(seg[1])
+        dur = max(0.0, seg_e - seg_s)
+        if dur <= 0:
+            continue
+        spk_id = _turn_for_segment(seg_s, seg_e, turns)
+        if spk_id is None:
+            continue
+        votes[f"spk{spk_id + 1}"][t_name.strip()] += dur
+
+    mapped: dict[str, str] = {}
+    for spk_key, name_durs in votes.items():
+        total = sum(name_durs.values())
+        if total <= 0:
+            continue
+        ranked = sorted(name_durs.items(), key=lambda x: (-x[1], x[0]))
+        best_name, best_dur = ranked[0]
+        second_dur = ranked[1][1] if len(ranked) > 1 else 0.0
+        if best_dur / total >= min_purity and best_dur > second_dur:
+            mapped[spk_key] = best_name
+    return mapped
