@@ -299,25 +299,42 @@ def test_voiceprint_match_clusters_bonus_and_greedy_1to1(tmp_path):
     store.enroll_vectors("Bob", [(_unit(0.0, 1.0, 0.0), 4.0)])
 
     # spk1은 Alice와 0.99, spk2는 Alice와 0.80 -> Alice는 spk1에만 1대1 배정
-    # spk3은 Bob과 raw sim 0.62 (< 0.65), attendee_names에 " bob "이 있으면 +0.05 = 0.67 >= 0.65
+    # spk3은 Bob과 raw sim 0.55 (< 0.58), attendee_names에 " bob "이 있으면 +0.05 = 0.60 >= 0.58
     clusters = {
         "spk1": _unit(0.99, 0.14, 0.0),
         "spk2": _unit(0.80, 0.0, 0.60),
-        "spk3": _unit(0.0, 0.62, 0.7846),
+        "spk3": _unit(0.0, 0.55, 0.8352),
     }
 
-    # 참석자 가산점 없이 매칭: spk3은 0.62 < 0.65 이므로 미매칭
+    # 참석자 가산점 없이 매칭: spk3은 0.55 < 0.58 이므로 미매칭
     m_no_bonus = store.match_clusters(clusters)
     assert set(m_no_bonus.keys()) == {"spk1"}
     assert m_no_bonus["spk1"][0] == "Alice"
     assert m_no_bonus["spk1"][1] > 0.95
 
-    # 참석자 가산점 포함: spk3 -> Bob 매칭, 반환 점수는 raw cosine sim(~0.62)
+    # 참석자 가산점 포함: spk3 -> Bob 매칭, 반환 점수는 raw cosine sim(~0.55)
     m_bonus = store.match_clusters(clusters, attendee_names=["  bob  "])
     assert set(m_bonus.keys()) == {"spk1", "spk3"}
     assert m_bonus["spk1"][0] == "Alice"
     assert m_bonus["spk3"][0] == "Bob"
-    assert 0.60 <= m_bonus["spk3"][1] < 0.65
+    assert 0.53 <= m_bonus["spk3"][1] < voiceprint.MATCH_THRESHOLD
+
+
+def test_voiceprint_has_profile_and_find_matching_profile(tmp_path):
+    store = voiceprint.VoiceprintStore(data_dir=tmp_path)
+    store.enroll_vectors("홍길동", [(_unit(1.0, 0.0, 0.0), 4.0)])
+
+    assert store.has_profile("홍길동") is True
+    assert store.has_profile(" 홍길동 ") is True
+    assert store.has_profile("없는사람") is False
+
+    hit = store.find_matching_profile(_unit(0.9, 0.43, 0.0))
+    assert hit is not None
+    assert hit[0] == "홍길동"
+    assert hit[1] >= 0.85
+
+    miss = store.find_matching_profile(_unit(0.0, 1.0, 0.0))
+    assert miss is None
 
 
 def test_extract_and_enroll_from_wav(monkeypatch, tmp_path):

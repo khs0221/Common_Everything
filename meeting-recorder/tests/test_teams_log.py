@@ -131,3 +131,46 @@ def test_load_teams_intervals_default_max_gap_handles_background_throttle(tmp_pa
     intervals = teams_log.load_teams_intervals(rec_start, 30.0, log_path=log)
     assert intervals == [SpeakerInterval(1.0, 13.0, ("Alice",))]
 
+
+def test_estimate_teams_lag_and_shift_intervals():
+    # 실제 발화 [1.0, 5.0], [10.0, 14.0] 대비 Teams UI가 1.5초 늦게 표시된 경우
+    segments = [(1.0, 5.0), (10.0, 14.0)]
+    delayed = [
+        SpeakerInterval(2.5, 6.5, ("Alice",)),
+        SpeakerInterval(11.5, 15.5, ("Bob",)),
+    ]
+    lag = teams_log.estimate_teams_lag(segments, delayed)
+    assert lag == pytest.approx(1.5, abs=0.25)
+
+    shifted = teams_log.shift_intervals(delayed, lag, rec_duration_s=20.0)
+    assert shifted == [
+        SpeakerInterval(1.0, 5.0, ("Alice",)),
+        SpeakerInterval(10.0, 14.0, ("Bob",)),
+    ]
+
+    # 이미 정렬된 구간이면 보정값 0.0 유지
+    assert teams_log.estimate_teams_lag(segments, shifted) == 0.0
+
+
+def test_analyze_clusters_with_teams_pure_vs_mixed():
+    from mrec.diarize import Turn
+
+    segments = [
+        (0.0, 5.0),    # spk1: Alice 5s (가중치 1.5x -> 7.5)
+        (5.2, 6.4),    # spk1: Bob 1.2s (짧은 테두리 잔상 -> 순도 7.5/8.7=86% >= 70%)
+        (10.0, 16.0),  # spk2: Alice 6s
+        (17.0, 23.0),  # spk2: Bob 6s (2위 50% >= 25% 및 6s >= 4s -> 혼합 클러스터)
+        (25.0, 27.0),  # spk3: Alice 2s
+        (27.5, 29.5),  # spk3: Bob 2s (2위 2s < 4s -> 순수 아님, 혼합도 아님)
+    ]
+    turns = [
+        Turn(0.0, 6.5, 0),
+        Turn(10.0, 23.0, 1),
+        Turn(25.0, 29.5, 2),
+    ]
+    teams_assigned = {0: "Alice", 1: "Bob", 2: "Alice", 3: "Bob", 4: "Alice", 5: "Bob"}
+    res = teams_log.analyze_clusters_with_teams(segments, turns, teams_assigned)
+    assert res["cluster_names"] == {"spk1": "Alice"}
+    assert res["mixed_clusters"] == {"spk2"}
+
+

@@ -19,7 +19,7 @@ from .audio_io import read_segment
 
 MIN_ENROLL_SEC = 3.0
 OUTLIER_SIM_THRESHOLD = 0.45
-MATCH_THRESHOLD = 0.65
+MATCH_THRESHOLD = 0.58
 ATTENDEE_BONUS = 0.05
 MAX_WEIGHT_SAMPLES = 50
 
@@ -137,6 +137,9 @@ class VoiceprintStore:
             for name, prof in sorted(self._profiles.items())
         ]
 
+    def has_profile(self, name: str) -> bool:
+        return name.strip() in self._profiles
+
     def delete_profile(self, name: str) -> bool:
         """지정한 이름의 프로필을 삭제합니다."""
         if name in self._profiles:
@@ -147,6 +150,29 @@ class VoiceprintStore:
     def clear(self) -> None:
         """모든 프로필을 비웁니다."""
         self._profiles.clear()
+
+    def find_matching_profile(
+        self,
+        raw_vec: np.ndarray,
+        threshold: float = MATCH_THRESHOLD,
+    ) -> tuple[str, float] | None:
+        """단일 임베딩과 가장 유사한 기존 프로필 (이름, 코사인 유사도)을 찾습니다."""
+        vec = _l2_normalize(raw_vec)
+        if vec is None or not self._profiles:
+            return None
+        best_name: str | None = None
+        best_sim = -1.0
+        for prof_name, prof in self._profiles.items():
+            p_vec = prof["centroid"]
+            if p_vec.shape != vec.shape:
+                continue
+            sim = _cosine_sim(vec, p_vec)
+            if sim > best_sim:
+                best_sim = sim
+                best_name = prof_name
+        if best_name is not None and best_sim >= threshold:
+            return best_name, float(best_sim)
+        return None
 
     def enroll_vectors(
         self,

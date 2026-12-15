@@ -1,8 +1,8 @@
 """녹음 파일 → 기록.md / Copilot용.txt 처리 순서.
 
 마이크(나)와 스피커(상대방) 두 트랙을 각각 말소리 구간 단위로 글로 옮긴 뒤,
-웹 Teams 로그(C) → 오디오 화자 분리(A) → 음성 지문(Voiceprint) → 참석자 힌트(B) 순으로
-상대방 화자를 구분해 시각순으로 합칩니다.
+오디오 화자 분리(A) → 기존 음성 지문(Voiceprint) 최우선 → 시차 보정 웹 Teams 로그(C) 보완 → 참석자 힌트(B)
+순으로 상대방 화자를 구분해 시각순으로 합칩니다.
 """
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ LID_MODEL = "small"  # 발언 단위 언어 판별 전용(R6 수정 1회차: bas
 # 확신 낮은 단어 (?) 표시: 측정에서 표시 정확도(정밀도) 0.5 이하·틀린 단어 중 표시 비율 0.12~0.32 로 쓸모가
 # 작아 기본으로 끕니다(화면에도 두지 않음). 기능은 남겨 두어 처리결과.json 의 marked 로 다시 쓸 수 있습니다.
 MARK_LOW_CONF_DEFAULT = False
-TEAMS_FULL_COVERAGE = 0.90  # 웹 Teams 로그가 이 비율 이상 덮으면 오디오 화자 분리 생략
 
 ProgressCb = Callable[[str, float], None]  # (단계 이름, 전체 0~1)
 
@@ -450,17 +449,20 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
             del tr
             gc.collect()
 
-        # 4) 상대방(스피커) 화자 구분 하이브리드(C → A → Voiceprint → B)
+        # 4) 상대방(스피커) 화자 구분 하이브리드(오디오 화자 분리 → 기존 성문 최우선 → 시차 보정 Teams 로그 보완)
         pr.step(6)
         t_spk = time.monotonic()
         attendees = _clean_attendees(job.attendees)
         teams_assigned: dict[int, str] = {}
         teams_coverage = 0.0
+        teams_lag_s: float | None = None
         clean_solo_spans: dict[str, list[tuple[float, float]]] = {}
         turns = None
         speaker_centroids: dict = {}
         vp_matched: dict[str, tuple[str, float]] = {}
         vp_enrolled: dict[str, dict] = {}
+        teams_cluster_names: dict[str, str] = {}
+        mixed_clusters: set[str] = set()
         names: dict[str, str] = {}
 
         if (job.folder / output.RESULT_JSON).is_file():
@@ -474,7 +476,8 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
 
         paused_seconds = _resolve_paused_seconds(job)
         if loop_out and loop16 is not None:
-            # Stage 1 (C): 웹 Teams 발화자 로그 매칭 (일시정지 구간이 있으면 wall-clock ts_ms 와 어긋나므로 생략)
+            loop_dur = track_durs["loop"] or audio_seconds
+            # Stage 1 (C): 웹 Teams 발화자 로그 로드 + 자동 시차 보정 (일시정지 시 wall-clock 어긋남으로 생략)
             if paused_seconds > 0 and job.enable_teams_log:
                 log.info("일시정지(%.1f초)가 있어 웹 Teams 로그 매칭 및 자동 성문 학습을 건너뜁니다.", paused_seconds)
             if job.enable_teams_log and paused_seconds <= 0 and started_epoch_s is not None and audio_seconds > 0:
@@ -482,30 +485,37 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                     from . import teams_log
 
                     log_p = teams_log.teams_log_path(job.data_dir) if job.data_dir is not None else None
-                    intervals = teams_log.load_teams_intervals(
+                    raw_intervals = teams_log.load_teams_intervals(
                         started_epoch_s,
-                        track_durs["loop"] or audio_seconds,
+                        loop_dur,
                         log_path=log_p,
                     )
-                    if intervals:
-                        tm = teams_log.match_segments_to_teams([(s.start, s.end) for s in loop_out], intervals)
+                    if raw_intervals:
+                        seg_spans = [(s.start, s.end) for s in loop_out]
+                        teams_lag_s = teams_log.estimate_teams_lag(seg_spans, raw_intervals)
+                        intervals = (
+                            teams_log.shift_intervals(raw_intervals, teams_lag_s, loop_dur)
+                            if teams_lag_s != 0.0
+                            else raw_intervals
+                        )
+                        tm = teams_log.match_segments_to_teams(seg_spans, intervals)
                         teams_assigned = tm["assigned"]
                         teams_coverage = float(tm["coverage"])
                         clean_solo_spans = tm["clean_solo_spans"]
                         for spk_name in teams_assigned.values():
                             if spk_name:
                                 names[f"{merge.TEAMS_PREFIX}{spk_name}"] = spk_name
-                        log.info("웹 Teams 화자 로그 매칭: %.0f%% (%d/%d)",
-                                 teams_coverage * 100, len(teams_assigned), len(loop_out))
+                        log.info("웹 Teams 화자 로그 매칭: %.0f%% (%d/%d, 시차보정 %+.2f초)",
+                                 teams_coverage * 100, len(teams_assigned), len(loop_out), teams_lag_s)
                 except Exception as e:
                     log.warning("웹 Teams 화자 로그 읽기 실패(건너뜀): %s", e)
 
-            # Stage 2 (A): 오디오 화자 분리 (모델이 있고 C 커버리지가 90% 미만일 때)
+            # Stage 2 (A): 오디오 화자 분리 (모델이 있으면 Teams 커버리지와 무관하게 항상 실행해 정확한 경계 확보)
             has_diarize = (
                 models.path(models.SEGMENTATION).is_file()
                 and models.path(models.EMBEDDING).is_file()
             )
-            if job.enable_diarize and teams_coverage < TEAMS_FULL_COVERAGE and has_diarize:
+            if job.enable_diarize and has_diarize:
                 try:
                     from . import diarize
 
@@ -525,31 +535,18 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                 except InterruptedError:
                     raise
                 except Exception as e:
-                    log.warning("오디오 화자 분리 실패(2트랙으로 대체): %s", e)
+                    log.warning("오디오 화자 분리 실패(대체 모드로 진행): %s", e)
                     turns = None
                     speaker_centroids = {}
 
-            # Stage 3 (Voiceprint): C 단독 발화 자동 학습 + A 클러스터 성문 매칭
-            if job.enable_voiceprint and (clean_solo_spans or speaker_centroids):
+            # Stage 3: 기존 음성 지문 최우선 매칭 → Teams 클러스터 실명 보완 → 중복 방지 성문 자동 학습
+            store = None
+            if job.enable_voiceprint and (speaker_centroids or clean_solo_spans):
                 try:
-                    from . import diarize, voiceprint
+                    from . import voiceprint
 
                     store = voiceprint.VoiceprintStore(data_dir=job.data_dir)
-                    if clean_solo_spans and paused_seconds <= 0 and models.path(models.EMBEDDING).is_file():
-                        embedder = diarize.make_embedder()
-                        any_enrolled = False
-                        for spk_name, spans in clean_solo_spans.items():
-                            if _is_non_enrollable_speaker("", spk_name):
-                                continue
-                            res_e = voiceprint.extract_and_enroll_from_wav(
-                                store, loop16, spk_name, spans, embedder=embedder
-                            )
-                            vp_enrolled[spk_name] = res_e
-                            if res_e.get("accepted", 0) > 0:
-                                any_enrolled = True
-                        if any_enrolled:
-                            store.save()
-
+                    # 3a) 사용자가 이미 등록해 둔 기존 성문을 최우선으로 클러스터에 매칭
                     if speaker_centroids:
                         cluster_map = {f"spk{int(k) + 1}": v for k, v in speaker_centroids.items()}
                         vp_matched = store.match_clusters(
@@ -557,38 +554,113 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
                         )
                         for spk_key, (matched_name, _sim) in vp_matched.items():
                             names[spk_key] = matched_name
+                        if vp_matched:
+                            log.info("기존 음성 지문 우선 매칭: %s",
+                                     {k: f"{v[0]}({v[1]:.2f})" for k, v in vp_matched.items()})
                 except Exception as e:
-                    log.warning("음성 지문 처리 실패(건너뜀): %s", e)
+                    log.warning("음성 지문 매칭 실패(건너뜀): %s", e)
+
+            # 3b) 기존 성문으로 매칭되지 않은 클러스터만 시차 보정된 Teams 로그로 실명 부여
+            if teams_assigned and turns:
+                try:
+                    from . import teams_log
+
+                    cl_info = teams_log.analyze_clusters_with_teams(loop_out, turns, teams_assigned)
+                    raw_cl_names = cl_info["cluster_names"]
+                    # 이미 기존 성문으로 확정된 클러스터는 Teams 이름으로 덮어쓰거나 쪼개지 않음
+                    mixed_clusters = set(cl_info["mixed_clusters"]) - set(vp_matched.keys())
+                    for spk_key, t_name in raw_cl_names.items():
+                        if spk_key not in vp_matched:
+                            teams_cluster_names[spk_key] = t_name
+                            names[spk_key] = t_name
+                    if teams_cluster_names:
+                        log.info("웹 Teams 화자 → 미매칭 클러스터 매핑: %s", teams_cluster_names)
+                    if mixed_clusters:
+                        log.info("혼합 클러스터(Teams 로그로 세분화): %s", sorted(mixed_clusters))
+                except Exception as e:
+                    log.warning("웹 Teams 클러스터 분석 실패(건너뜀): %s", e)
+
+            # 3c) Teams 단독 발화 자동 성문 학습 (이미 기존 성문과 일치하는 목소리는 중복 등록 방지)
+            if (
+                job.enable_voiceprint
+                and store is not None
+                and clean_solo_spans
+                and paused_seconds <= 0
+                and models.path(models.EMBEDDING).is_file()
+            ):
+                try:
+                    import numpy as np
+
+                    from . import diarize, voiceprint
+
+                    embedder = diarize.make_embedder()
+                    any_enrolled = False
+                    for spk_name, spans in clean_solo_spans.items():
+                        if _is_non_enrollable_speaker("", spk_name):
+                            continue
+                        eligible = [
+                            (float(s), float(e))
+                            for s, e in spans
+                            if (float(e) - float(s)) >= voiceprint.MIN_ENROLL_SEC
+                        ]
+                        if not eligible:
+                            continue
+                        vecs: list[tuple[np.ndarray, float]] = []
+                        for s, e in eligible:
+                            seg = voiceprint.read_segment(loop16, s, e)
+                            emb = diarize.extract_embedding(embedder, seg)
+                            if emb is not None:
+                                vecs.append((emb, e - s))
+                        if not vecs:
+                            continue
+                        if not store.has_profile(spk_name):
+                            acc = np.zeros_like(vecs[0][0], dtype=np.float32)
+                            for v, d in vecs:
+                                acc += v * max(d, 1e-3)
+                            dup = store.find_matching_profile(acc)
+                            if dup is not None:
+                                log.info(
+                                    "Teams 화자 '%s' 의 목소리가 기존 성문 '%s'(유사도 %.2f)과 일치해 중복 등록을 생략합니다.",
+                                    spk_name, dup[0], dup[1],
+                                )
+                                vp_enrolled[spk_name] = {
+                                    "accepted": 0,
+                                    "rejected": 0,
+                                    "total_samples": 0,
+                                    "matched_existing": dup[0],
+                                }
+                                continue
+                        res_e = store.enroll_vectors(spk_name, vecs)
+                        vp_enrolled[spk_name] = res_e
+                        if res_e.get("accepted", 0) > 0:
+                            any_enrolled = True
+                    if any_enrolled:
+                        store.save()
+                except Exception as e:
+                    log.warning("음성 지문 자동 학습 실패(건너뜀): %s", e)
 
         pr.part(1.0)
         timings["speakers"] = time.monotonic() - t_spk
 
         # 5) 합치기·쓰기
         pr.step(7)
-        vp_name_map: dict[str, str] = {k: v[0] for k, v in vp_matched.items()} if vp_matched else {}
-        if teams_assigned and turns:
-            from . import teams_log
-
-            teams_cluster_names = teams_log.map_clusters_from_teams(loop_out, turns, teams_assigned)
-            for spk_key, matched_name in teams_cluster_names.items():
-                vp_name_map[spk_key] = matched_name
-                names[spk_key] = matched_name
-            if teams_cluster_names:
-                log.info("웹 Teams 화자 → 클러스터 전파: %s", teams_cluster_names)
+        vp_name_map = {k: v for k, v in names.items() if k.startswith("spk")} or None
         loop_utts = merge.assign_speakers_hybrid(
             loop_out,
             turns=turns,
             teams_assigned=teams_assigned or None,
-            voiceprint_names=vp_name_map or None,
+            voiceprint_names=vp_name_map,
+            prefer_diarize=bool(turns),
+            mixed_clusters=mixed_clusters,
         )
         utts = merge.merge_tracks(merge.mic_utterances(mic_out), loop_utts)
 
         if teams_assigned and turns:
             speaker_mode = "hybrid"
-        elif teams_assigned:
-            speaker_mode = "teams_web"
         elif turns and vp_matched:
             speaker_mode = "diarize+voiceprint"
+        elif teams_assigned:
+            speaker_mode = "teams_web"
         elif turns:
             speaker_mode = "diarize"
         else:
@@ -604,6 +676,8 @@ def run(job: Job, progress: ProgressCb | None = None, cancel: Callable[[], bool]
         meta["processed_at"] = output.now_iso()
         meta["mode"] = "two_tracks" if (job.mic and job.loop) else "single_file"
         meta["speaker_mode"] = speaker_mode
+        if teams_lag_s is not None:
+            meta["teams_lag_s"] = round(teams_lag_s, 2)
         if attendees:
             meta["attendees"] = attendees
         if vp_matched:

@@ -74,6 +74,34 @@ def test_assign_speakers_hybrid_unifies_voiceprint_with_teams_name():
     assert utts[0].text == "teams part diarize part"
 
 
+def test_assign_speakers_hybrid_prefer_diarize_and_mixed_clusters():
+    segs = [
+        Segment(0.0, 3.0, "spk1 clean", "ko"),        # spk1 (순수 클러스터 -> teams 오표시 무시하고 spk1 유지)
+        Segment(5.0, 9.0, "mixed alice", "ko"),       # spk2 (혼합 클러스터 -> teams_assigned로 분리)
+        Segment(10.5, 14.5, "mixed bob", "ko"),       # spk2 (혼합 클러스터 -> teams_assigned로 분리)
+        Segment(20.0, 22.0, "uncovered teams", "ko"), # 턴 없음 -> teams_assigned 폴백
+        Segment(30.0, 32.0, "uncovered other", "ko"), # 턴/teams 모두 없음 -> OTHER
+    ]
+    turns = [
+        Turn(0.0, 3.0, 0),    # spk1
+        Turn(5.0, 14.5, 1),   # spk2 (mixed)
+    ]
+    utts = assign_speakers_hybrid(
+        segs,
+        turns=turns,
+        teams_assigned={0: "오표시화자", 1: "Alice", 2: "Bob", 3: "Charlie"},
+        prefer_diarize=True,
+        mixed_clusters={"spk2"},
+    )
+    assert [(u.speaker, u.text) for u in utts] == [
+        ("spk1", "spk1 clean"),
+        ("t:Alice", "mixed alice"),
+        ("t:Bob", "mixed bob"),
+        ("t:Charlie", "uncovered teams"),
+        (OTHER, "uncovered other"),
+    ]
+
+
 def test_long_monologue_is_split_into_lines():
     utts = [Utterance(i * 5.0, i * 5.0 + 4.5, OTHER, f"sentence number {i}.") for i in range(40)]  # 200초 독백
     out = join_utterances(utts)

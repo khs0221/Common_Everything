@@ -67,7 +67,7 @@ def _touch_diarize_models(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("MREC_MODELS_DIR", str(mdir))
 
 
-def test_c_only_web_teams_skips_diarizer_and_enrolls_voiceprints(tmp_path, monkeypatch):
+def test_c_only_web_teams_when_diarize_disabled_enrolls_voiceprints(tmp_path, monkeypatch):
     _touch_diarize_models(monkeypatch, tmp_path)
     folder = tmp_path / "meeting_c"
     folder.mkdir()
@@ -113,6 +113,7 @@ def test_c_only_web_teams_skips_diarizer_and_enrolls_voiceprints(tmp_path, monke
         loop=loop,
         language="ko",
         meta={"started_epoch_s": base_epoch},
+        enable_diarize=False,
         data_dir=data_dir,
     )
     res = pipeline.run(job)
@@ -283,4 +284,197 @@ def test_hybrid_partial_teams_propagates_name_to_uncovered_diarize_cluster(tmp_p
     assert "Radim: First part from Radim." in transcript
     assert "Radim: Second part from Radim when log dropped." in transcript
     assert "참석자 1" not in transcript
+
+
+def test_existing_voiceprint_wins_over_teams_name_and_blocks_duplicate_enroll(tmp_path, monkeypatch):
+    """Teams 로그가 100% 덮어도 오디오 화자 분리를 실행하고, 기존 성문 이름이 최우선되며 중복 프로필을 만들지 않습니다."""
+    _touch_diarize_models(monkeypatch, tmp_path)
+    folder = tmp_path / "meeting_vp_priority"
+    folder.mkdir()
+    mic = _write_dummy_wav(folder / MIC_FILE, 20.0)
+    loop = _write_dummy_wav(folder / LOOP_FILE, 20.0)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    vec_kim = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    vec_lee = np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32)
+
+    # 사용자가 미리 '김OO' 으로 성문을 등록해 둔 상태
+    store = voiceprint.VoiceprintStore(data_dir=data_dir)
+    store.enroll_vectors("김OO", [(vec_kim, 4.5)])
+    store.save()
+
+    base_epoch = 1700002000.0
+    log_file = data_dir / "teams_speakers.jsonl"
+    # Teams 로그는 긴 표기('김OO kim01 개발팀')와 신규 화자('이OO lee02 품질팀')로 100% 기록
+    events = [
+        {"ts_ms": int((base_epoch + 1.0) * 1000), "speakers": ["김OO kim01 개발팀"]},
+        {"ts_ms": int((base_epoch + 5.5) * 1000), "speakers": []},
+        {"ts_ms": int((base_epoch + 7.0) * 1000), "speakers": ["이OO lee02 품질팀"]},
+        {"ts_ms": int((base_epoch + 11.5) * 1000), "speakers": []},
+    ]
+    log_file.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n", encoding="utf-8")
+
+    mic_segs = [Segment(0.0, 0.8, "회의 시작합니다.", "ko")]
+    loop_segs = [
+        Segment(1.0, 5.0, "안녕하세요 김입니다.", "ko"),
+        Segment(7.0, 11.0, "안녕하세요 이입니다.", "ko"),
+    ]
+    _patch_audio_and_asr(monkeypatch, mic_segs, loop_segs, duration_s=20.0)
+
+    diarize_called = {"n": 0}
+    def fake_diarize(*a, **k):
+        diarize_called["n"] += 1
+        return [Turn(1.0, 5.0, 0), Turn(7.0, 11.0, 1)], {0: vec_kim, 1: vec_lee}
+
+    monkeypatch.setattr(diarize, "diarize_file", fake_diarize)
+    # 자동 성문 학습 시 첫 구간은 vec_kim, 둘째 구간은 vec_lee 반환
+    emb_seq = [vec_kim, vec_lee]
+    monkeypatch.setattr(diarize, "make_embedder", lambda *a, **k: object())
+    monkeypatch.setattr(diarize, "extract_embedding", lambda emb, seg: emb_seq.pop(0))
+
+    job = pipeline.Job(
+        folder=folder,
+        mic=mic,
+        loop=loop,
+        language="ko",
+        meta={"started_epoch_s": base_epoch},
+        data_dir=data_dir,
+    )
+    res = pipeline.run(job)
+
+    # 100% Teams 커버리지여도 오디오 화자 분리가 실행됨
+    assert diarize_called["n"] == 1
+    _, meta, names = output.load_result_json(folder)
+    assert meta["speaker_mode"] == "hybrid"
+    assert names["spk1"] == "김OO"
+    assert names["spk2"] == "이OO lee02 품질팀"
+
+    transcript = res.outputs["transcript"].read_text(encoding="utf-8-sig")
+    assert "김OO: 안녕하세요 김입니다." in transcript
+    assert "김OO kim01 개발팀" not in transcript
+    assert "이OO lee02 품질팀: 안녕하세요 이입니다." in transcript
+
+    # 기존 성문과 일치하는 '김OO kim01 개발팀'은 중복 프로필로 등록되지 않음
+    reloaded = voiceprint.VoiceprintStore(data_dir=data_dir)
+    assert {p["name"] for p in reloaded.list_profiles()} == {"김OO", "이OO lee02 품질팀"}
+    assert meta["voiceprint_enrolled"]["김OO kim01 개발팀"]["matched_existing"] == "김OO"
+
+
+def test_teams_lag_compensation_and_minimize_dropout_keep_accurate_speakers(tmp_path, monkeypatch):
+    """Teams 테두리가 +1.5초 늦게 뜨고 회의 중반 창 최소화로 로그가 끊겨도 전 구간 화자가 정확히 유지됩니다."""
+    _touch_diarize_models(monkeypatch, tmp_path)
+    folder = tmp_path / "meeting_lag_min"
+    folder.mkdir()
+    mic = _write_dummy_wav(folder / MIC_FILE, 30.0)
+    loop = _write_dummy_wav(folder / LOOP_FILE, 30.0)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    base_epoch = 1700003000.0
+    log_file = data_dir / "teams_speakers.jsonl"
+    # 실제 발화: Radim [1, 5] & [15, 19], 박OO [5.2, 9.2] & [20, 24]
+    # Teams 로그는 +1.5초 지연되고, 12초 이후 창 최소화로 완전히 중단됨
+    events = [
+        {"ts_ms": int((base_epoch + 2.5) * 1000), "speakers": ["Radim"]},
+        {"ts_ms": int((base_epoch + 6.7) * 1000), "speakers": ["박OO"]},
+        {"ts_ms": int((base_epoch + 10.7) * 1000), "speakers": []},
+    ]
+    log_file.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n", encoding="utf-8")
+
+    mic_segs = [Segment(0.0, 0.5, "네 시작할게요.", "ko")]
+    loop_segs = [
+        Segment(1.0, 5.0, "Radim first turn.", "en"),
+        Segment(5.2, 9.2, "박OO 첫 발언입니다.", "ko"),
+        Segment(15.0, 19.0, "Radim after minimize.", "en"),
+        Segment(20.0, 24.0, "박OO 최소화 이후 발언.", "ko"),
+    ]
+    _patch_audio_and_asr(monkeypatch, mic_segs, loop_segs, duration_s=30.0)
+
+    vec_r = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    vec_p = np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32)
+    monkeypatch.setattr(
+        diarize,
+        "diarize_file",
+        lambda *a, **k: (
+            [Turn(1.0, 5.0, 0), Turn(5.2, 9.2, 1), Turn(15.0, 19.0, 0), Turn(20.0, 24.0, 1)],
+            {0: vec_r, 1: vec_p},
+        ),
+    )
+    monkeypatch.setattr(diarize, "make_embedder", lambda *a, **k: object())
+    monkeypatch.setattr(diarize, "extract_embedding", lambda emb, seg: vec_r)
+
+    job = pipeline.Job(
+        folder=folder,
+        mic=mic,
+        loop=loop,
+        meta={"started_epoch_s": base_epoch},
+        data_dir=data_dir,
+    )
+    res = pipeline.run(job)
+    _, meta, _ = output.load_result_json(folder)
+    assert meta["teams_lag_s"] >= 1.0
+    transcript = res.outputs["transcript"].read_text(encoding="utf-8-sig")
+    assert "Radim: Radim first turn." in transcript
+    assert "박OO: 박OO 첫 발언입니다." in transcript
+    assert "Radim: Radim after minimize." in transcript
+    assert "박OO: 박OO 최소화 이후 발언." in transcript
+
+
+def test_mixed_cluster_splits_using_teams_log(tmp_path, monkeypatch):
+    """오디오 화자 분리가 비슷한 두 목소리를 한 클러스터(spk1)로 묶었을 때 Teams 로그로 분리합니다."""
+    _touch_diarize_models(monkeypatch, tmp_path)
+    folder = tmp_path / "meeting_mixed"
+    folder.mkdir()
+    mic = _write_dummy_wav(folder / MIC_FILE, 20.0)
+    loop = _write_dummy_wav(folder / LOOP_FILE, 20.0)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    base_epoch = 1700004000.0
+    log_file = data_dir / "teams_speakers.jsonl"
+    events = [
+        {"ts_ms": int((base_epoch + 1.0) * 1000), "speakers": ["김OO"]},
+        {"ts_ms": int((base_epoch + 7.0) * 1000), "speakers": []},
+        {"ts_ms": int((base_epoch + 8.0) * 1000), "speakers": ["이OO"]},
+        {"ts_ms": int((base_epoch + 14.0) * 1000), "speakers": []},
+    ]
+    log_file.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n", encoding="utf-8")
+
+    mic_segs = [Segment(0.0, 0.5, "네.", "ko")]
+    loop_segs = [
+        Segment(1.0, 7.0, "김OO의 긴 발언입니다.", "ko"),
+        Segment(8.0, 14.0, "이OO의 긴 발언입니다.", "ko"),
+    ]
+    _patch_audio_and_asr(monkeypatch, mic_segs, loop_segs, duration_s=20.0)
+
+    # 오디오 화자 분리가 두 사람을 모두 speaker=0 (spk1) 하나로 합쳐 버린 상황
+    monkeypatch.setattr(
+        diarize,
+        "diarize_file",
+        lambda *a, **k: (
+            [Turn(1.0, 7.0, 0), Turn(8.0, 14.0, 0)],
+            {0: np.array([0.7, 0.7, 0.0, 0.0], dtype=np.float32)},
+        ),
+    )
+    emb_seq = [
+        np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
+        np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32),
+    ]
+    monkeypatch.setattr(diarize, "make_embedder", lambda *a, **k: object())
+    monkeypatch.setattr(diarize, "extract_embedding", lambda emb, seg: emb_seq.pop(0))
+
+    job = pipeline.Job(
+        folder=folder,
+        mic=mic,
+        loop=loop,
+        language="ko",
+        meta={"started_epoch_s": base_epoch},
+        data_dir=data_dir,
+    )
+    res = pipeline.run(job)
+    transcript = res.outputs["transcript"].read_text(encoding="utf-8-sig")
+    assert "김OO: 김OO의 긴 발언입니다." in transcript
+    assert "이OO: 이OO의 긴 발언입니다." in transcript
+
 

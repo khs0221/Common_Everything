@@ -197,18 +197,90 @@ def match_segments_to_teams(
     }
 
 
-def map_clusters_from_teams(
+def estimate_teams_lag(
+    segments: list[tuple[float, float]],
+    intervals: list[SpeakerInterval],
+    max_shift_s: float = 2.5,
+    step_s: float = 0.25,
+) -> float:
+    """Teams UI 발화 표시 지연(lag, 초)을 추정합니다.
+
+    양수 lag 는 Teams 테두리가 실제 음성보다 늦게 나타났음을 의미하며,
+    `shift_intervals(intervals, lag, dur)` 로 앞당겨 정렬할 수 있습니다.
+    """
+    solo_ivs = [(iv.start, iv.end) for iv in intervals if len(iv.speakers) == 1 and iv.end > iv.start]
+    clean_segs = [(float(s), float(e)) for s, e in segments if float(e) > float(s)]
+    if not solo_ivs or not clean_segs or max_shift_s <= 0 or step_s <= 0:
+        return 0.0
+
+    def _overlap_score(lag: float) -> float:
+        total = 0.0
+        for seg_s, seg_e in clean_segs:
+            for iv_s, iv_e in solo_ivs:
+                s = iv_s - lag
+                e = iv_e - lag
+                if e <= seg_s:
+                    continue
+                if s >= seg_e:
+                    break
+                ov = min(seg_e, e) - max(seg_s, s)
+                if ov > 0:
+                    total += ov
+        return total
+
+    base_ov = _overlap_score(0.0)
+    best_lag = 0.0
+    best_ov = base_ov
+    best_penalized = base_ov
+
+    steps = int(round(max_shift_s / step_s))
+    for k in range(-steps, steps + 1):
+        lag = round(k * step_s, 4)
+        ov = _overlap_score(lag)
+        penalized = ov - 0.005 * abs(lag)
+        if penalized > best_penalized:
+            best_penalized = penalized
+            best_ov = ov
+            best_lag = lag
+
+    if best_lag != 0.0 and (best_ov - base_ov) >= max(0.5, base_ov * 0.03):
+        return best_lag
+    return 0.0
+
+
+def shift_intervals(
+    intervals: list[SpeakerInterval],
+    lag_s: float,
+    rec_duration_s: float,
+) -> list[SpeakerInterval]:
+    """추정된 지연(lag_s)만큼 Teams 화자 구간을 이동해 [0, rec_duration_s]로 맞춥니다."""
+    if not intervals or lag_s == 0.0:
+        return list(intervals)
+    out: list[SpeakerInterval] = []
+    dur = float(rec_duration_s)
+    for iv in intervals:
+        s = max(0.0, iv.start - lag_s)
+        e = min(dur, iv.end - lag_s)
+        if e > s:
+            out.append(SpeakerInterval(s, e, iv.speakers))
+    return out
+
+
+def analyze_clusters_with_teams(
     segments: list,
     turns,
     teams_assigned: dict[int, str],
     min_purity: float = 0.70,
-) -> dict[str, str]:
-    """같은 회의에서 Teams 로그로 확인된 실명을 겹치는 오디오 화자 클러스터(spkN)로 전파합니다."""
+    mixed_second_ratio: float = 0.25,
+    mixed_second_min_sec: float = 4.0,
+) -> dict:
+    """오디오 화자 클러스터(spkN)와 Teams 로그 실명을 대조해 순수 클러스터 매핑과 혼합 클러스터를 판별합니다."""
     if not segments or not turns or not teams_assigned:
-        return {}
+        return {"cluster_names": {}, "mixed_clusters": set()}
     from .merge import _turn_for_segment
 
     votes: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    raw_secs: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for idx, t_name in teams_assigned.items():
         if not isinstance(t_name, str) or not t_name.strip():
             continue
@@ -223,16 +295,45 @@ def map_clusters_from_teams(
         spk_id = _turn_for_segment(seg_s, seg_e, turns)
         if spk_id is None:
             continue
-        votes[f"spk{spk_id + 1}"][t_name.strip()] += dur
+        spk_key = f"spk{spk_id + 1}"
+        name = t_name.strip()
+        # 3초 이상 긴 발화에 가중치(1.5x)를 두어 짧은 테두리 잔상 오투표를 완화
+        weight = dur * (1.5 if dur >= MIN_ENROLL_SEC else 1.0)
+        votes[spk_key][name] += weight
+        raw_secs[spk_key][name] += dur
 
-    mapped: dict[str, str] = {}
-    for spk_key, name_durs in votes.items():
-        total = sum(name_durs.values())
-        if total <= 0:
+    cluster_names: dict[str, str] = {}
+    mixed_clusters: set[str] = set()
+    for spk_key, name_weights in votes.items():
+        total_w = sum(name_weights.values())
+        total_s = sum(raw_secs[spk_key].values())
+        if total_w <= 0:
             continue
-        ranked = sorted(name_durs.items(), key=lambda x: (-x[1], x[0]))
-        best_name, best_dur = ranked[0]
-        second_dur = ranked[1][1] if len(ranked) > 1 else 0.0
-        if best_dur / total >= min_purity and best_dur > second_dur:
-            mapped[spk_key] = best_name
-    return mapped
+        ranked = sorted(name_weights.items(), key=lambda x: (-x[1], x[0]))
+        best_name, best_w = ranked[0]
+        second_w = ranked[1][1] if len(ranked) > 1 else 0.0
+        second_name = ranked[1][0] if len(ranked) > 1 else None
+        second_s = raw_secs[spk_key][second_name] if second_name else 0.0
+        if best_w / total_w >= min_purity and best_w > second_w:
+            cluster_names[spk_key] = best_name
+        elif (
+            second_name is not None
+            and total_s > 0
+            and (second_s / total_s) >= mixed_second_ratio
+            and second_s >= mixed_second_min_sec
+        ):
+            mixed_clusters.add(spk_key)
+
+    return {"cluster_names": cluster_names, "mixed_clusters": mixed_clusters}
+
+
+def map_clusters_from_teams(
+    segments: list,
+    turns,
+    teams_assigned: dict[int, str],
+    min_purity: float = 0.70,
+) -> dict[str, str]:
+    """같은 회의에서 Teams 로그로 확인된 실명을 겹치는 오디오 화자 클러스터(spkN)로 전파합니다."""
+    return analyze_clusters_with_teams(
+        segments, turns, teams_assigned, min_purity=min_purity
+    )["cluster_names"]

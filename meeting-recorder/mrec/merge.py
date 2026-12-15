@@ -90,22 +90,38 @@ def assign_speakers_hybrid(
     turns=None,
     teams_assigned: dict[int, str] | None = None,
     voiceprint_names: dict[str, str] | None = None,
+    prefer_diarize: bool = False,
+    mixed_clusters: set[str] | None = None,
 ) -> list[Utterance]:
-    """스피커 트랙 세그먼트에 하이브리드 우선순위(C → A → 기본 other)로 화자를 배정합니다.
+    """스피커 트랙 세그먼트에 하이브리드 우선순위로 화자를 배정합니다.
 
-    1. teams_assigned[i] 가 있으면 't:<이름>' 키 사용
-    2. 없으면 turns 에서 최대 겹침(또는 1.5초 이내 최근접) 턴을 찾아 'spk{id+1}' 키 사용
-       (단, voiceprint_names 로 매칭된 이름이 이미 teams_assigned 에 등장하면 같은 't:<이름>' 으로 통일)
-    3. 둘 다 없으면 OTHER('other')
+    - prefer_diarize=True (실전 기본): 오디오 화자 분리(turns)의 정확한 발화 경계를 우선해
+      'spk{id+1}' 를 부여하고(음성 지문·Teams 클러스터 이름으로 표시), 2명 이상이 섞인
+      mixed_clusters 나 턴이 없는 구간에서만 teams_assigned('t:<이름>')를 사용합니다.
+    - prefer_diarize=False (호환/화자분리 미사용): teams_assigned[i] -> turns -> OTHER 순.
     """
     teams_map = teams_assigned or {}
     vp_map = voiceprint_names or {}
+    mixed = mixed_clusters or set()
     teams_names = {v.strip() for v in teams_map.values() if isinstance(v, str) and v.strip()}
 
     raw_utts: list[Utterance] = []
     for i, s in enumerate(segments):
         t_name = teams_map.get(i)
-        if isinstance(t_name, str) and t_name.strip():
+        has_t = isinstance(t_name, str) and bool(t_name.strip())
+        if prefer_diarize and turns:
+            spk_id = _turn_for_segment(s.start, s.end, turns)
+            if spk_id is not None:
+                spk_key = f"spk{spk_id + 1}"
+                if spk_key in mixed and has_t:
+                    speaker = f"{TEAMS_PREFIX}{t_name.strip()}"
+                else:
+                    speaker = spk_key
+            elif has_t:
+                speaker = f"{TEAMS_PREFIX}{t_name.strip()}"
+            else:
+                speaker = OTHER
+        elif has_t:
             speaker = f"{TEAMS_PREFIX}{t_name.strip()}"
         elif turns:
             spk_id = _turn_for_segment(s.start, s.end, turns)
