@@ -534,6 +534,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === "RUN_SPEAKER_DIAG") {
+      try {
+        const tabs = await chrome.tabs.query({
+          url: [
+            "https://teams.cloud.microsoft/*",
+            "https://teams.microsoft.com/*",
+            "https://teams.live.com/*"
+          ]
+        });
+        if (!tabs || tabs.length === 0) {
+          await addLog("WARN", "화자 점검: 열린 웹 Teams 탭이 없습니다.");
+          sendResponse({ ok: false, error: "no_teams_tab" });
+          return;
+        }
+        let reported = 0;
+        for (const tab of tabs) {
+          if (!tab.id) continue;
+          try {
+            const diag = await chrome.tabs.sendMessage(tab.id, { type: "DIAGNOSE_SPEAKER_DOM" });
+            if (diag && diag.ok) {
+              reported += 1;
+              const spkTxt = diag.speakers && diag.speakers.length > 0 ? diag.speakers.join(", ") : "없음";
+              await addLog(
+                "INFO",
+                `화자 점검(탭#${tab.id}): 통화=${diag.inCall ? "참여중" : "아님"}, vdi=${diag.vdiNodes}, outline=${diag.outlineNodes}, tiles=${diag.tiles}, 감지=[${spkTxt}]`
+              );
+            }
+          } catch (_) {
+            await addLog("WARN", `화자 점검(탭#${tab.id}): 스크립트 응답 없음 — 해당 Teams 탭을 F5로 새로고침하세요.`);
+          }
+        }
+        sendResponse({ ok: reported > 0 });
+      } catch (err) {
+        await addLog("WARN", `화자 점검 오류: ${err?.message || String(err)}`);
+        sendResponse({ ok: false, error: String(err) });
+      }
+      return;
+    }
+
     if (msg.type === "CANCEL_SHUTDOWN") {
       const res = await sendNativePowerCommand({ action: "cancel_shutdown" });
       await chrome.storage.local.set({ shutdownScheduledUntil: 0 });

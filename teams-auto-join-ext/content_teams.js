@@ -532,13 +532,16 @@
   ];
 
   const SPEAKER_CONTAINER_SELECTORS = [
-    '[data-tid="video-tile"]',
+    '[data-tid*="video-tile"]',
     '[data-tid*="participant-tile"]',
     '[data-tid*="participant-item"]',
     '[data-tid*="roster-participant"]',
+    '[data-tid*="calling-participant"]',
     '[data-tid*="attendee"]',
     '[data-tid="call-participant"]',
+    '[data-cid*="calling-participant"]',
     '[data-cid*="participant"]',
+    '[role="menuitem"]',
     '[role="listitem"]',
     '[role="treeitem"]'
   ];
@@ -555,14 +558,18 @@
     '[data-tid*="self-tile" i]',
     '[data-cid*="self-video" i]',
     '[aria-label*="내 비디오"]',
+    '[aria-label*="Myself video" i]',
     '[aria-label*="My video" i]',
     '[aria-label*="Self video" i]'
   ].join(", ");
 
+  // Note: Do NOT exclude [role="menu"] — New Teams gallery puts participant tiles ([role="menuitem"]) inside [role="menu"]!
   const EXCLUDED_SPEAKER_ANCESTOR_SELECTOR =
-    'button, [role="tooltip"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="menubar"]';
+    'button, [role="tooltip"], [role="dialog"], [role="alertdialog"], [role="menubar"]';
 
   const SPEAKER_INDICATOR_SELECTORS = [
+    '[data-tid="voice-level-stream-outline"].vdi-frame-occlusion',
+    ".vdi-frame-occlusion",
     '[data-tid="voice-level-stream-outline"]',
     '[data-is-speaking="true"]',
     '[data-tid*="roster-participant" i] [data-tid*="speaking" i]',
@@ -595,9 +602,11 @@
     "말하는 중",
     "음소거",
     "음소거됨",
+    "음소거 해제됨",
     "mute",
     "muted",
     "unmute",
+    "unmuted",
     "나가기",
     "leave",
     "더 보기",
@@ -610,7 +619,10 @@
     "me"
   ]);
 
-  const SELF_MARKER_REGEX = /\((?:나|본인|you|me)\)/i;
+  const SELF_MARKER_REGEX = /(?:\((?:나|본인|you|me)\)|\b(?:myself|my|self)\s+video\b|내\s*비디오)/i;
+
+  // Comma-separated accessibility metadata tokens Teams appends/prepends to tile aria-labels
+  const TILE_META_PART_REGEX = /^(?:has\s+control\b|context\s+menu\b|has\s+context\s+menu\b|bad\s+network\b|poor\s+network\b|network\s+connection\b|muted|unmuted|hand\s+raised|pinned|spotlight(?:ed)?|presenting|presenter|organizer|attendee|verified|unverified|guest|external|speaking|is\s+speaking|currently\s+speaking|video\s+(?:on|off)|camera\s+(?:on|off)|발표자\s*도구|상황에\s*맞는\s*메뉴|컨텍스트\s*메뉴|메뉴\s*사용\s*가능|제어\s*권한|네트워크\s*연결|음소거(?:됨|\s*해제됨)?|손을\s*듦|고정됨|스포트라이트|발표\s*중|말하는\s*중|비디오\s*(?:켜짐|꺼짐)|카메라\s*(?:켜짐|꺼짐))/i;
 
   function isSelfMarkerText(raw) {
     if (!raw || typeof raw !== "string") return false;
@@ -681,6 +693,14 @@
     // Exclude local user / self participant completely so it never pollutes speaker logs
     if (isSelfMarkerText(s)) return "";
 
+    // Strip Teams accessibility comma-separated metadata parts (e.g. "<Name>, Has control..., muted, Context menu is available")
+    if (s.includes(",")) {
+      const parts = s.split(",").map((p) => p.trim()).filter(Boolean);
+      const kept = parts.filter((p) => !TILE_META_PART_REGEX.test(p));
+      if (kept.length === 0) return "";
+      s = kept.join(", ");
+    }
+
     // Strip speaking / status phrases in aria-labels
     s = s
       .replace(/[,·•|\-–—]?\s*(is\s+currently\s+speaking|is\s+speaking|currently\s+speaking|speaking)\b.*$/i, "")
@@ -688,7 +708,7 @@
       .replace(/[,·•|\-–—]?\s*(muted|unmuted|음소거됨|음소거\s*해제됨|음소거)\b.*$/i, "");
 
     // Strip common parenthetical status suffixes (repeat to handle stacked tags like "(외부) (발표자)")
-    const suffixPattern = /\s*\((?:외부|게스트|발표자|주최자|참석자|음소거됨|음소거|음소거\s*해제됨|손을\s*듦|대기실|external|guest|presenter|organizer|attendee|muted|unmuted|hand\s*raised|verified)\)\s*$/i;
+    const suffixPattern = /\s*\((?:외부|게스트|발표자|주최자|참석자|음소거됨|음소거|음소거\s*해제됨|손을\s*듦|대기실|확인되지\s*않음|external|guest|presenter|organizer|attendee|muted|unmuted|hand\s*raised|verified|unverified)\)\s*$/i;
     let prev;
     do {
       prev = s;
@@ -703,10 +723,19 @@
     return s;
   }
 
+  function hasClassToken(el, token) {
+    if (!el) return false;
+    if (el.classList && typeof el.classList.contains === "function") {
+      return el.classList.contains(token);
+    }
+    const cls = typeof el.className === "string" ? el.className : "";
+    return cls.split(/\s+/).includes(token);
+  }
+
   function isActiveSpeakingElement(el) {
     if (!el || !isElementPresentOrVisible(el)) return false;
 
-    // Exclude buttons, tooltips, dialogs, and menus
+    // Exclude buttons, tooltips, dialogs, and menubars (NOT [role="menu"] since gallery tiles live inside it)
     if (el.matches(EXCLUDED_SPEAKER_ANCESTOR_SELECTOR) || el.closest(EXCLUDED_SPEAKER_ANCESTOR_SELECTOR)) {
       return false;
     }
@@ -724,6 +753,12 @@
     if (isSpeakingAttr === "false") return false;
     const containerSpeakingAttr = (container.getAttribute("data-is-speaking") || "").toLowerCase();
     if (containerSpeakingAttr === "false") return false;
+
+    // New Teams (v2 / teams.cloud.microsoft) primary active-speaker marker:
+    // empty div with class "vdi-frame-occlusion" (often on [data-tid="voice-level-stream-outline"])
+    if (hasClassToken(el, "vdi-frame-occlusion")) {
+      return true;
+    }
 
     const cls = typeof el.className === "string" ? el.className.toLowerCase() : "";
     if (
@@ -745,16 +780,24 @@
       return false;
     }
 
-    // New Teams keeps voice-level-stream-outline in DOM with transparent border/no shadow when idle
+    // New Teams keeps voice-level-stream-outline in DOM; if it lacks vdi-frame-occlusion and data-is-speaking="true",
+    // verify it has a visible border/shadow/outline/pseudo-element or explicit speaking class
     if (el.getAttribute("data-tid") === "voice-level-stream-outline" && isSpeakingAttr !== "true") {
-      const style = window.getComputedStyle(el);
-      const borderWidth = parseFloat(style.borderTopWidth || "0") || parseFloat(style.borderWidth || "0") || 0;
+      if (cls.includes("speaking")) return true;
       const transparentColor = (c) => !c || c === "transparent" || c === "rgba(0, 0, 0, 0)";
-      const hasVisibleBorder = borderWidth > 0 && !transparentColor(style.borderTopColor || style.borderColor);
-      const hasShadow = Boolean(style.boxShadow && style.boxShadow !== "none");
-      const hasOutline = Boolean(style.outlineStyle && style.outlineStyle !== "none" && !transparentColor(style.outlineColor));
-      const hasBg = !transparentColor(style.backgroundColor);
-      if (!hasVisibleBorder && !hasShadow && !hasOutline && !hasBg && el.children.length === 0) {
+      const hasVisual = (st) => {
+        if (!st || st.display === "none" || st.visibility === "hidden" || st.opacity === "0") return false;
+        const bw = parseFloat(st.borderTopWidth || "0") || parseFloat(st.borderWidth || "0") || 0;
+        const hasBorder = bw > 0 && !transparentColor(st.borderTopColor || st.borderColor);
+        const hasShadow = Boolean(st.boxShadow && st.boxShadow !== "none");
+        const hasOutline = Boolean(st.outlineStyle && st.outlineStyle !== "none" && !transparentColor(st.outlineColor));
+        const hasBg = !transparentColor(st.backgroundColor);
+        return hasBorder || hasShadow || hasOutline || hasBg;
+      };
+      const st = window.getComputedStyle(el);
+      const stAfter = window.getComputedStyle(el, "::after");
+      const stBefore = window.getComputedStyle(el, "::before");
+      if (!hasVisual(st) && !hasVisual(stAfter) && !hasVisual(stBefore) && el.children.length === 0) {
         return false;
       }
     }
@@ -769,6 +812,10 @@
     if (el.closest(SELF_CONTAINER_SELECTOR) || container.matches(SELF_CONTAINER_SELECTOR)) {
       return "";
     }
+
+    // Check container aria-label early for self marker ("Myself video, ...")
+    const containerLabel = container.getAttribute("aria-label") || container.getAttribute("title") || "";
+    if (isSelfMarkerText(containerLabel)) return "";
 
     // 1. Direct aria-label mentioning speaking
     const selfAria = el.getAttribute("aria-label") || "";
@@ -794,13 +841,22 @@
       }
     }
 
-    // 3. Container's own aria-label / title
-    const containerLabel = container.getAttribute("aria-label") || container.getAttribute("title") || "";
-    if (isSelfMarkerText(containerLabel)) return "";
+    // 3. Container's own aria-label / title (New Teams role="menuitem" tiles expose "<Name>, ..., Context menu is available")
     if (containerLabel) {
       const cleaned = cleanSpeakerName(containerLabel);
       if (cleaned) return cleaned;
     }
+
+    // 4. Last fallback: short visible span[dir="auto"] inside container
+    try {
+      const autoSpans = container.querySelectorAll('span[dir="auto"]');
+      for (const sp of autoSpans) {
+        const text = sp.innerText || sp.textContent || "";
+        if (isSelfMarkerText(text)) return "";
+        const cleaned = cleanSpeakerName(text);
+        if (cleaned) return cleaned;
+      }
+    } catch (_) {}
 
     return "";
   }
@@ -821,6 +877,25 @@
       }
     }
     return Array.from(speakerSet).sort();
+  }
+
+  function diagnoseSpeakerDom() {
+    const inCall = isInTeamsCall();
+    const vdiNodes = document.querySelectorAll(".vdi-frame-occlusion").length;
+    const outlineNodes = document.querySelectorAll('[data-tid="voice-level-stream-outline"]').length;
+    const menuItems = document.querySelectorAll('[role="menuitem"]').length;
+    const tiles = document.querySelectorAll(SPEAKER_CONTAINER_SELECTOR).length;
+    const speakers = inCall ? detectActiveSpeakers() : [];
+    return {
+      ok: true,
+      inCall,
+      vdiNodes,
+      outlineNodes,
+      menuItems,
+      tiles,
+      speakers,
+      title: getMeetingTitle()
+    };
   }
 
   function startSpeakerObserver() {
@@ -881,12 +956,19 @@
     setTimeout(poll, SPEAKER_POLL_IDLE_MS);
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg) return;
     if (msg.type === "START_AUTO_JOIN") {
       runAutoJoin();
     } else if (msg.type === "LEAVE_MEETING") {
       tryLeaveMeeting();
+    } else if (msg.type === "DIAGNOSE_SPEAKER_DOM") {
+      try {
+        sendResponse(diagnoseSpeakerDom());
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err) });
+      }
+      return true;
     }
   });
 

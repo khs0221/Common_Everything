@@ -300,6 +300,17 @@ document.addEventListener("DOMContentLoaded", () => {
     await renderState();
   });
 
+  document.getElementById("btnDiagSpeaker")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btnDiagSpeaker");
+    btn.textContent = "점검 중...";
+    try {
+      await sendMsg({ type: "RUN_SPEAKER_DIAG" });
+      await renderState();
+    } finally {
+      btn.textContent = "화자 점검";
+    }
+  });
+
   document.getElementById("btnCopyHostCmd").addEventListener("click", async () => {
     const extId = chrome.runtime.id;
     const cmd = `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Desktop\\teams-auto-join-ext\\native-host\\install_host.ps1" -ExtensionId "${extId}"`;
