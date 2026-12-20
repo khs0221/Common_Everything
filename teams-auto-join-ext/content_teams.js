@@ -29,18 +29,31 @@
     return false;
   }
 
+  function hasHiddenAncestor(el) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      if (cur.hasAttribute("hidden") || cur.getAttribute("aria-hidden") === "true") {
+        return true;
+      }
+      const st = window.getComputedStyle(cur);
+      if (st.display === "none" || st.visibility === "hidden") {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
   function isInteractable(el) {
     if (!el || !el.isConnected) return false;
     if (isVisible(el)) return true;
     // Under Win+L lock screen or minimized window Chrome may report 0x0 rects while occluded
     if (document.hidden) {
-      if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+      if (hasHiddenAncestor(el)) return false;
       const style = window.getComputedStyle(el);
-      if (style.display === "none" || style.visibility === "hidden") return false;
       if (style.opacity === "0") {
         if (el.tagName === "INPUT" && (el.type === "checkbox" || el.getAttribute("role") === "switch") && el.parentElement) {
-          const pStyle = window.getComputedStyle(el.parentElement);
-          return pStyle.display !== "none" && pStyle.visibility !== "hidden";
+          return !hasHiddenAncestor(el.parentElement);
         }
         return false;
       }
@@ -122,6 +135,28 @@
       if (el && isInteractable(el)) return true;
     }
     return false;
+  }
+
+  function isInLobby() {
+    const lobbySelectors = [
+      '[data-tid="lobby-screen"]',
+      '[data-tid*="lobby"]',
+      '[data-tid="prejoin-waiting-in-lobby"]'
+    ];
+    for (const sel of lobbySelectors) {
+      const el = document.querySelector(sel);
+      if (el && isInteractable(el)) return true;
+    }
+    const bodyTxt = (document.body?.innerText || "").toLowerCase();
+    if (!bodyTxt) return false;
+    return (
+      bodyTxt.includes("대기실에서 기다리는 중") ||
+      bodyTxt.includes("누군가 곧 회원님을 입장") ||
+      bodyTxt.includes("모임에 참여할 준비가 되었음을 알렸습니다") ||
+      bodyTxt.includes("someone in the meeting should let you in soon") ||
+      bodyTxt.includes("we've let people in the meeting know you're waiting") ||
+      bodyTxt.includes("when the meeting starts, we'll let people know you're waiting")
+    );
   }
 
   function countNonEmptyButtons() {
@@ -297,7 +332,7 @@
     return "";
   }
 
-  function findJoinDialogSubmitButton(submitRoot) {
+  function findJoinDialogSubmitButton(submitRoot, anchorInput = null) {
     const explicit = findFirstVisible(
       [
         '[data-tid*="join-with-id-submit"]',
@@ -312,9 +347,9 @@
     const btn = findClickableByText(preferredKeywords, submitRoot, 'button, [role="button"]');
     if (btn) return btn;
 
-    // Only allow generic "참가"/"join" when strictly scoped inside a dialog/form (never page-wide toolbar)
-    if (submitRoot && submitRoot !== document) {
-      const nodes = submitRoot.querySelectorAll('button, [role="button"]');
+    const findScopedJoinBtn = (container) => {
+      if (!container || container === document || container === document.body) return null;
+      const nodes = container.querySelectorAll('button, [role="button"]');
       for (const el of nodes) {
         if (!isInteractable(el)) continue;
         const txt = ((el.innerText || "") + " " + (el.getAttribute("aria-label") || "")).trim().toLowerCase();
@@ -324,6 +359,20 @@
         if (txt === "참가" || txt === "join" || txt.includes("join with an id") || txt.includes("모임 참가")) {
           return el;
         }
+      }
+      return null;
+    };
+
+    // Only allow generic "참가"/"join" when strictly scoped inside a dialog/form or near the input
+    if (submitRoot && submitRoot !== document) {
+      const scoped = findScopedJoinBtn(submitRoot);
+      if (scoped) return scoped;
+    } else if (anchorInput) {
+      let cur = anchorInput.parentElement;
+      for (let depth = 0; depth < 6 && cur && cur !== document.body; depth += 1) {
+        const scoped = findScopedJoinBtn(cur);
+        if (scoped) return scoped;
+        cur = cur.parentElement;
       }
     }
     return null;
@@ -363,14 +412,17 @@
           idInput.closest('[role="dialog"], [role="alertdialog"], form, .fui-DialogSurface, .fui-PopoverSurface') ||
           document;
 
-        idInput.focus();
-        setNativeInputValue(idInput, cleanCode);
-        log("INFO", `[${title}] Teams 내부 회의 ID 입력 완료`);
+        const curIdVal = String(idInput.value || "").replace(/\s+/g, "");
+        if (curIdVal !== cleanCode) {
+          idInput.focus();
+          setNativeInputValue(idInput, cleanCode);
+          log("INFO", `[${title}] Teams 내부 회의 ID 입력 완료`);
+        }
 
         let passInput = null;
         if (passcode) {
           passInput = findPasscodeInput(submitRoot);
-          if (passInput) {
+          if (passInput && String(passInput.value || "").trim() !== passcode) {
             passInput.focus();
             setNativeInputValue(passInput, passcode);
             log("INFO", `[${title}] Teams 내부 암호 입력 완료`);
@@ -379,7 +431,7 @@
 
         await sleep(600);
 
-        const submitBtn = findJoinDialogSubmitButton(submitRoot);
+        const submitBtn = findJoinDialogSubmitButton(submitRoot, idInput);
         if (submitBtn && !submitBtn.disabled) {
           submitBtn.click();
           log("INFO", `[${title}] '모임 참가' 클릭 완료, 대기 화면 이동 확인 중...`);
@@ -393,6 +445,7 @@
             if (pj || isStrictInCall()) {
               activeAutoJoin.idSubmitted = true;
               await chrome.storage.local.set({ activeAutoJoin });
+              log("INFO", `[${title}] 프리조인/통화 화면 전환 확인 완료`);
               return { ok: true };
             }
             const curDlg = findJoinByIdDialog();
@@ -400,6 +453,7 @@
             if (!curDlg && !curInput) {
               activeAutoJoin.idSubmitted = true;
               await chrome.storage.local.set({ activeAutoJoin });
+              log("INFO", `[${title}] 입력창 닫힘 확인, 프리조인 화면 대기 중...`);
               return { ok: true };
             }
             const errTxt = detectJoinDialogError(curDlg || submitRoot);
@@ -413,7 +467,7 @@
                 targetInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
                 targetInput.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
               } catch (_) {}
-              const retryBtn = findJoinDialogSubmitButton(curDlg || submitRoot);
+              const retryBtn = findJoinDialogSubmitButton(curDlg || submitRoot, idInput);
               if (retryBtn && !retryBtn.disabled) {
                 retryBtn.click();
               }
@@ -654,18 +708,52 @@
 
           await sleep(600);
           joinBtn.click();
-          await sleep(800);
-          // Safety second click if button remained interactive (rare swallowed click while hidden)
-          if (joinBtn.isConnected && !joinBtn.disabled && !isStrictInCall()) {
-            joinBtn.click();
+          log("INFO", `[${title}] '지금 참가' 클릭 완료, 실제 통화 진입 확인 중...`);
+
+          // Verify actual entry into call or lobby (up to 15s) instead of blind JOIN_SUCCESS
+          let verifiedReason = "";
+          let joinBtnGoneAt = 0;
+          for (let i = 0; i < 30; i += 1) {
+            await sleep(500);
+            if (isStrictInCall()) {
+              verifiedReason = "통화 화면 진입 확인";
+              break;
+            }
+            if (isInLobby()) {
+              verifiedReason = "대기실(Lobby) 진입 확인";
+              break;
+            }
+            const stillPrejoin =
+              findFirstVisible(['[data-tid="prejoin-join-button"]']) ||
+              findClickableByText(["지금 참가", "join now"], document, 'button, [role="button"]');
+            if (!stillPrejoin) {
+              if (!joinBtnGoneAt) joinBtnGoneAt = Date.now();
+              if (isInTeamsCall() || Date.now() - joinBtnGoneAt >= 5000) {
+                verifiedReason = isInTeamsCall() ? "통화 UI 진입 확인" : "프리조인 화면 전환 완료";
+                break;
+              }
+            } else {
+              joinBtnGoneAt = 0;
+              // Retry click once at 2.0s only if prejoin button is still active
+              if (i === 3 && !stillPrejoin.disabled) {
+                stillPrejoin.click();
+              }
+            }
           }
 
-          chrome.runtime.sendMessage({
-            type: "JOIN_SUCCESS",
-            meetingId: activeAutoJoin.meetingId,
-            attempt
-          });
-          return;
+          if (verifiedReason) {
+            log("INFO", `[${title}] ${verifiedReason}`);
+            chrome.runtime.sendMessage({
+              type: "JOIN_SUCCESS",
+              meetingId: activeAutoJoin.meetingId,
+              attempt
+            });
+            return;
+          }
+
+          log("WARN", `[${title}] '지금 참가' 클릭 후 15초 내 통화 진입이 확인되지 않아 재확인합니다.`);
+          await sleep(1000);
+          continue;
         }
 
         // Detect M365 top-bar-only stall (e.g. only "Office 앱 시작 관리자 열기" after submit) early so background retries with reload
@@ -837,8 +925,9 @@
     if (isVisible(el)) return true;
     // Background tab, minimized window, or Win+L lock screen may report 0x0 rects
     if (document.hidden) {
+      if (hasHiddenAncestor(el)) return false;
       const style = window.getComputedStyle(el);
-      if (style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0") {
+      if (style.opacity !== "0") {
         return true;
       }
     }

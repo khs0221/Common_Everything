@@ -554,10 +554,24 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     }
   } else if (alarm.name.startsWith("leave_")) {
     const meetingId = alarm.name.slice(6);
-    const { meetings } = await getStore();
+    const { meetings, activeAutoJoin } = await getStore();
     const meeting = meetings.find((m) => m.id === meetingId);
-    if (meeting && ["joining", "joined"].includes(meeting.status)) {
+    if (meeting && meeting.status === "joined") {
       await triggerLeave(meetingId, "예정 종료 시간이 되어 자동 퇴장했습니다.");
+    } else if (meeting && meeting.status === "joining") {
+      await chrome.alarms.clear(`leave_${meeting.id}`);
+      await chrome.alarms.clear(`retry_${meeting.id}`);
+      meeting.status = "failed";
+      meeting.statusMessage = "입장 완료 전 예정 종료 시각에 도달해 자동 입장을 중단했습니다.";
+      if (meeting.tabId && !meeting.reusedTab) {
+        chrome.tabs.remove(meeting.tabId).catch(() => {});
+      }
+      meeting.tabId = null;
+      await saveMeetings(meetings);
+      if (activeAutoJoin && activeAutoJoin.meetingId === meeting.id) {
+        await chrome.storage.local.remove("activeAutoJoin");
+      }
+      await addLog("WARN", `[${meeting.title}] ${meeting.statusMessage}`);
     }
   }
 });

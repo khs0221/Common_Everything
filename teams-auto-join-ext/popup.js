@@ -264,7 +264,7 @@ async function renderState() {
       .slice(0, 20)
       .map(
         (l) =>
-          `<div class="log-row"><span style="color:#64748b">[${escapeHtml(l.time.slice(11))}]</span> <span class="log-${escapeHtml(l.level)}">[${escapeHtml(l.level)}]</span> ${escapeHtml(l.message)}</div>`
+          `<div class="log-row"><span style="color:#64748b">[${escapeHtml((l.time || "").length >= 16 ? l.time.slice(5) : (l.time || ""))}]</span> <span class="log-${escapeHtml(l.level)}">[${escapeHtml(l.level)}]</span> ${escapeHtml(l.message)}</div>`
       )
       .join("");
   }
