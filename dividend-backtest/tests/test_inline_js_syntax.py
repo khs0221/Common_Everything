@@ -212,6 +212,21 @@ def test_nb04_mobile_builder_end_to_end_synthetic():
         "900001": {"quad": "WATCH_TRAP", "floor_score": 55, "epv_cov_pct": 62},
         "900003": {"quad": "REJECT_HOPE", "floor_score": 30, "epv_cov_pct": 25},
     }
+    _hist = [
+        {"y": 2016 + i, "op_eok": 100.0 + 10 * i, "ni_eok": 80.0 + 5 * i, "dps": 500.0 + 20 * i, "tr_pct": 30.0 + i}
+        for i in range(10)
+    ]
+    _qs = [
+        {"key": f"{2024 + (i // 4)}{(i % 4) * 3 + 3:02d}", "label": f"{24 + (i // 4)}.{i % 4 + 1}Q", "is_cons": False,
+         "op": 10.0 + i, "ni": 8.0 + i, "rev": 100.0}
+        for i in range(10)
+    ]
+    _v = {f"v{n}": "PASS" for n in range(1, 10)}
+    judged_map = {
+        "900001": {**_v, "is_fin": False, "hist_10y": _hist, "fin_trend": {"annual": [], "quarter": _qs[-4:], "quarter_long": _qs}},
+        "900002": {**_v, "is_fin": True, "hist_10y": _hist, "fin_trend": {"annual": [], "quarter": _qs}},
+        "900003": {**_v, "is_fin": False, "hist_10y": [], "fin_trend": None},
+    }
     html_out = builder(
         html_report_str="",
         all_view_df=all_view_df,
@@ -224,6 +239,7 @@ def test_nb04_mobile_builder_end_to_end_synthetic():
         fin_trend_map=fin_trend_map,
         holding_cards=holding_cards,
         dossier_meta_map=dossier_meta_map,
+        judged_map=judged_map,
     )
     assert "&amp;amp;" not in html_out
     assert "</script><img" not in html_out.lower()
@@ -233,7 +249,22 @@ def test_nb04_mobile_builder_end_to_end_synthetic():
     m_data = re.search(r"const\s+DATA\s*=\s*\(?(\{.*?\})\)?;\s*\n", html_out, re.S)
     assert m_data is not None
     payload = json.loads(m_data.group(1))
-    assert "charts" in payload and "900001" in payload["charts"] and "900002" in payload["charts"]
+    # 모든 후보·보유는 PNG 대신 같은 양식(연간 10년·분기 8Q·DPS 차트 + 1~9번)의 인라인 SVG 데이터를 가진다
+    assert payload["charts"] == {}
+    assert "btn-zoom-chart" not in html_out and "chart-zoom-wrap\"><img" not in html_out
+    for _need in ("renderTrendCharts", "svgBars", "5년 성장 · 주주환원 흐름", "1~9번 정밀 진단"):
+        assert _need in html_out
+    for _c in payload["candidates"]:
+        _d = _c["dos"]
+        assert _d is not None and "chartKey" not in _d, _c["ticker"]
+        assert len(_d["hChecks"]) >= 1, _c["ticker"]
+    _c1 = next(c for c in payload["candidates"] if c["ticker"] == "900001")["dos"]
+    assert _c1["metric"] == "영업이익" and len(_c1["annSeries"]) == 10 and len(_c1["qtrSeries"]) == 8
+    assert len(_c1["dpsSeries"]) >= 10 and _c1["qtrSeries"][-1]["k"] > _c1["qtrSeries"][0]["k"]
+    _c2 = next(c for c in payload["candidates"] if c["ticker"] == "900002")["dos"]
+    assert _c2["metric"] == "순이익" and _c2["annSeries"][-1]["v"] == 125.0
+    _h = payload["holdings"][0]["dos"]
+    assert _h is not None and len(_h["annSeries"]) == 10 and len(_h["hChecks"]) >= 1
     radar_items = [c for c in payload.get("candidates", []) if c.get("ticker") == "900003"]
     assert radar_items
     r0 = radar_items[0]
