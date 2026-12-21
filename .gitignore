@@ -21,3 +21,4 @@ _cache_dividend_backtest/
 Thumbs.db
 .vscode/
 .idea/
+.agent-harness/

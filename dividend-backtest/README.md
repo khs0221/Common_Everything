@@ -96,11 +96,11 @@ flowchart LR
 
 | 노트북 | 역할 | API 키 | Colab |
 |---|---|---|---|
-| `notebooks/colab_backtest.ipynb` | 초기 7.7년 백테스트(2019-04~) · 장기보유 매도규칙 · 5개 필터 Ablation | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_backtest.ipynb) |
-| `notebooks/colab_alpha_lab.ipynb` | 알파 팩터 연구실 · Walk-Forward · IC · 몬테카를로 500회 · PIT 시총 필터 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_alpha_lab.ipynb) |
-| `notebooks/colab_pit_builder.ipynb` | 전 종목(~2,300개사) 풀 유니버스 PIT DB 빌더 | 무료 `DART` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_pit_builder.ipynb) |
-| `notebooks/colab_final_portfolio_backtest.ipynb` | 9.7년 PIT + A+B+C 적립식 통합 백테스트 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_final_portfolio_backtest.ipynb) |
-| `notebooks/colab_blind_oos_lab.ipynb` | 2017~2022 탐색 동결 → 2022~2026 봉인 OOS 검증실 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_blind_oos_lab.ipynb) |
+| `notebooks/_archive/colab_backtest.ipynb` | 초기 7.7년 백테스트(2019-04~) · 장기보유 매도규칙 · 5개 필터 Ablation | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_backtest.ipynb) |
+| `notebooks/_archive/colab_alpha_lab.ipynb` | 알파 팩터 연구실 · Walk-Forward · IC · 몬테카를로 500회 · PIT 시총 필터 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_alpha_lab.ipynb) |
+| `notebooks/_archive/colab_pit_builder.ipynb` | 전 종목(~2,300개사) 풀 유니버스 PIT DB 빌더 | 무료 `DART` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_pit_builder.ipynb) |
+| `notebooks/_archive/colab_final_portfolio_backtest.ipynb` | 9.7년 PIT + A+B+C 적립식 통합 백테스트 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_final_portfolio_backtest.ipynb) |
+| `notebooks/_archive/colab_blind_oos_lab.ipynb` | 2017~2022 탐색 동결 → 2022~2026 봉인 OOS 검증실 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_blind_oos_lab.ipynb) |
 
 </details>
 
@@ -132,4 +132,5 @@ dividend-backtest/
 
 - **공개 데이터 전용:** 본 저장소는 한국 상장사의 공개 공시(OpenDART) 및 공개 시장 시세 데이터만 사용하며, 개인 보유종목·계좌·자산·식별 정보는 포함하지 않습니다.
 - **최근 11.6년 OOS(2015~2026) 한계:** 21년 전체(2005~2026)에서는 생존DNA(그레이엄 27)+15%캡이 KOSPI TR(`+9.17%`)을 상회(`+13.16%`)하지만, **최근 11.6년 OOS에서는 한국 A층 단독 전략(`+6.43~7.58%`)이 KOSPI TR(`+9.40%`)을 하회**합니다. 따라서 한국 배당주 단독 알파에 의존하지 않고 미국 지수·배당성장 ETF(C층) 및 반도체(B층)와의 **A+B+C 분산 구조(`08번`)**를 기본 전제로 운용합니다.
-- **벤치마크 기준:** `06~11번` 21년 통일 엔진은 배당 재투자 포함 **KOSPI TR(Total Return)** 기준으로 공정 비교합니다.
+- **벤치마크 기준:** `06~11번` 21년 통일 엔진은 배당 재투자 포함 **KOSPI TR(Total Return)** 기준으로 공정 비교합니다. *(참고: `08번` 통합 `+14.40%`는 월적립 XIRR이며 B층 대용치로 단일 대형 반도체주 `005930`을 사용한 사후편향 한계가 있습니다.)*
+- **투자 면책 고지:** 본 저장소의 모든 노트북·문서·리포트는 정량 연구 및 학습 참고 자료이며 특정 종목·ETF에 대한 투자 권유가 아닙니다. 과거 백테스트 성과는 미래 수익을 보장하지 않으며, 모든 투자 판단과 책임은 본인에게 있습니다.

@@ -145,6 +145,28 @@ def check_test_files(repo_root: str) -> tuple[int, list[str]]:
     return scanned, errors
 
 
+def check_doc_files(repo_root: str) -> tuple[int, list[str]]:
+    errors = []
+    doc_paths = []
+    readme_path = os.path.join(repo_root, "dividend-backtest", "README.md")
+    if os.path.isfile(readme_path):
+        doc_paths.append(readme_path)
+    docs_dir = os.path.join(repo_root, "dividend-backtest", "docs")
+    if os.path.isdir(docs_dir):
+        doc_paths.extend(sorted(glob.glob(os.path.join(docs_dir, "**", "*.md"), recursive=True)))
+
+    for fpath in doc_paths:
+        rel = os.path.relpath(fpath, repo_root)
+        with open(fpath, "r", encoding="utf-8-sig") as f:
+            text = f.read()
+        for pname, pat in PII_PATTERNS.items():
+            if pname == "colab_user_metadata":
+                continue
+            for m in pat.finditer(text):
+                errors.append(f"{rel}: Doc file PII/Link match [{pname}]: {m.group(0)[:50]}")
+    return len(doc_paths), errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Lint, metadata hygiene, and PII gate for dividend-backtest.")
     parser.add_argument(
@@ -170,6 +192,9 @@ def main() -> int:
     test_count, test_errors = check_test_files(repo_root)
     all_errors.extend(test_errors)
 
+    doc_count, doc_errors = check_doc_files(repo_root)
+    all_errors.extend(doc_errors)
+
     if all_errors:
         print("[FAIL] Notebook lint / PII / metadata check failed:")
         for e in all_errors:
@@ -178,7 +203,7 @@ def main() -> int:
 
     mode_lbl = "strict-flakes" if args.strict_flakes else "standard"
     print(
-        f"[PASS] Checked {len(nbs)} notebooks + {test_count} test files ({mode_lbl}): "
+        f"[PASS] Checked {len(nbs)} notebooks + {test_count} test files + {doc_count} docs ({mode_lbl}): "
         f"0 undefined names, 0 syntax errors, 0 executionInfo/outputs, 0 PII/link matches."
     )
     return 0
