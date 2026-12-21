@@ -17,7 +17,7 @@
 
 ---
 
-## 2. 노트북 전체 카탈로그 (총 27종 · 린트/PII/메타데이터 게이트 통과)
+## 2. 노트북 전체 카탈로그 (총 22종 · 린트/PII/메타데이터 게이트 통과)
 
 ### ① 실전 운용 5종 (`01~05번`)
 | # | 노트북 | 핵심 기능 | API 키 | 권장 주기 |
@@ -52,8 +52,6 @@
 | **20** | `colab_asset_location_tax_optimizer.ipynb` | 2027 4계좌 절세 Best 1·2·3 · 매년 1월 이체 로드맵 · ISA 3년전환 vs 1억유지 · 2026.7.1 0.55배 외국공제 | 불필요 |
 | **21** | `colab_even_if_not_screener.ipynb` | **「만약 ~하지 않아도(Even-If-Not)」 2차 필터** — 과거 중앙값+선행 이익 혼합 EPV · 업종별 WACC · `cycle_mismatch` · `04번` 환원율 폴백 · 뉴스 중복제거/문맥 필터 · 2×2 매트릭스 HTML | 불필요 |
 | **22** | `colab_10y_promise_vs_action.ipynb` | **10년 기사·공시·IR 말과 행동 추적관찰** — 과거 RSS 분할조회(구사명 별칭) ↔ 10년 공시 행동(배당·소각 vs 모회사/자회사 희석 vs 차질) ↔ 월봉 주가·MDD 추적 HTML | 불필요 *(선택 `DART`)* |
-
-*(아카이브 5종: `colab_backtest`, `colab_alpha_lab`, `colab_pit_builder`, `colab_final_portfolio_backtest`, `colab_blind_oos_lab` — `06~11번`이 상위 호환)*
 
 ---
 

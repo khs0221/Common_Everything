@@ -89,23 +89,6 @@ flowchart LR
 
 ---
 
-## ④ 구버전 연구 아카이브 (5종 · `06~11번`이 상위 호환)
-
-<details>
-<summary>아카이브 노트북 5종 펼치기 (초기 7.7년 / 9.7년 PIT 연구실)</summary>
-
-| 노트북 | 역할 | API 키 | Colab |
-|---|---|---|---|
-| `notebooks/_archive/colab_backtest.ipynb` | 초기 7.7년 백테스트(2019-04~) · 장기보유 매도규칙 · 5개 필터 Ablation | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_backtest.ipynb) |
-| `notebooks/_archive/colab_alpha_lab.ipynb` | 알파 팩터 연구실 · Walk-Forward · IC · 몬테카를로 500회 · PIT 시총 필터 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_alpha_lab.ipynb) |
-| `notebooks/_archive/colab_pit_builder.ipynb` | 전 종목(~2,300개사) 풀 유니버스 PIT DB 빌더 | 무료 `DART` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_pit_builder.ipynb) |
-| `notebooks/_archive/colab_final_portfolio_backtest.ipynb` | 9.7년 PIT + A+B+C 적립식 통합 백테스트 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_final_portfolio_backtest.ipynb) |
-| `notebooks/_archive/colab_blind_oos_lab.ipynb` | 2017~2022 탐색 동결 → 2022~2026 봉인 OOS 검증실 | 불필요 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/_archive/colab_blind_oos_lab.ipynb) |
-
-</details>
-
----
-
 ## 프로젝트 구성 & 품질 게이트
 
 ```text
@@ -116,15 +99,15 @@ dividend-backtest/
 │   ├── HANDOFF.md                             # 공개 저장소 종합 정리 & 변경 이력
 │   └── analysis_report.md                     # 초기 1~3단계 전략 검증 · 데이터 진단 리포트
 ├── tools/
-│   └── check_notebooks.py                     # 27개 노트북 pyflakes 문법/미정의변수 + executionInfo/outputs/PII CI 게이트
+│   └── check_notebooks.py                     # 22개 노트북 pyflakes 문법/미정의변수 + executionInfo/outputs/PII CI 게이트
 ├── data/
 │   ├── kr_fundamentals_pit.jsonl.gz           # 공개 DART 시점고정 재무·배당 (참고용)
 │   ├── kr_treasury_10y_annual.csv             # 한국 국고채 10년물 연평균 금리 (ECOS)
 │   └── kospi_snapshots.json                   # KOSPI 스냅샷 (오프라인 폴백 참고용)
-└── notebooks/                                 # 총 27개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~22 심층확장 · 5종 아카이브)
+└── notebooks/                                 # 총 22개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~22 심층확장)
 ```
 
-- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 27개 노트북의 구문 오류·미정의 변수(`pyflakes`)·`executionInfo`/출력 잔존·개인정보/API 키/Drive ID/역추적 링크 유출을 자동 차단합니다.
+- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 22개 노트북·테스트·문서의 구문 오류·미정의 변수(`pyflakes`)·`executionInfo`/출력 잔존·개인정보/API 키/Drive ID/역추적 링크 유출을 자동 차단합니다.
 
 ---
 
