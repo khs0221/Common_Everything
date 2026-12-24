@@ -2,7 +2,7 @@ name: Update Watchlist Disclosures & IR Research
 
 on:
   schedule:
-    - cron: '30 9 * * 1-5' # 평일 한국시간 18:30 (UTC 09:30)
+    - cron: '17 8 * * 1-5' # 평일 한국시간 17:17 요청 (GitHub 큐 지연 감안 저녁 시간대 공시·IR 수집 완료)
   workflow_dispatch:
 
 permissions:
