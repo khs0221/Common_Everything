@@ -140,7 +140,7 @@ def test_sync_screener_into_master_dashboard_preserves_other_tabs(tmp_path: Path
     raw_dir.mkdir()
     (raw_dir / "screener_mobile_latest.html").write_text("<html><body>OLD SCREENER</body></html>", encoding="utf-8")
     pb_fname = bmr.OPERATIONAL_SPECS[0].filenames[0]
-    (raw_dir / pb_fname).write_text("<html><body>PLAYBOOK KEEP</body></html>", encoding="utf-8")
+    (raw_dir / pb_fname).write_text("<html><body><!-- Card 1 -->PLAYBOOK KEEP</body></html>", encoding="utf-8")
     bmr.build_both_master_reports(search_dirs=[raw_dir], output_dir=out_dir, built_at="2026-12-23 12:00 KST")
 
     master_file = out_dir / "01_실전_통합_대시보드.html"
