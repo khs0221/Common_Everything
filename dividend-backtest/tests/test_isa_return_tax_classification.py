@@ -128,3 +128,39 @@ def test_fetch_dart_taxfree_div_check_title_and_body(tmp_path):
     res_norm = fn("00999999", ev_body)
     assert res_norm["status"] == "일반(과세)"
     assert sess_norm.calls == 1
+
+
+def test_sync_screener_into_master_dashboard_preserves_other_tabs(tmp_path: Path):
+    import sys
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import build_master_reports as bmr
+
+    raw_dir = tmp_path / "raw"
+    out_dir = tmp_path / "out"
+    raw_dir.mkdir()
+    (raw_dir / "screener_mobile_latest.html").write_text("<html><body>OLD SCREENER</body></html>", encoding="utf-8")
+    pb_fname = bmr.OPERATIONAL_SPECS[0].filenames[0]
+    (raw_dir / pb_fname).write_text("<html><body>PLAYBOOK KEEP</body></html>", encoding="utf-8")
+    bmr.build_both_master_reports(search_dirs=[raw_dir], output_dir=out_dir, built_at="2026-12-23 12:00 KST")
+
+    master_file = out_dir / "01_실전_통합_대시보드.html"
+    assert master_file.exists()
+
+    ns = _load_screener_symbols({"sync_screener_into_master_dashboard"})
+    sync_fn = ns["sync_screener_into_master_dashboard"]
+
+    new_html = "<html><body>NEW SCREENER </script> 순소각률 배당과세</body></html>"
+    updated = sync_fn(
+        [master_file, tmp_path / "nonexistent_dashboard.html"],
+        new_html,
+        built_at_str="2026-12-26 00:15 KST",
+    )
+    assert updated == [str(master_file)]
+
+    res_html = master_file.read_text(encoding="utf-8")
+    assert "<span>생성: 2026-12-26 00:15 KST</span>" in res_html
+    m = re.search(r'<script id="REPORT_PAYLOADS" type="application/json">(.*?)</script>', res_html, re.S)
+    assert m is not None
+    payloads = json.loads(m.group(1))
+    assert payloads["screener"] == new_html
+    assert "PLAYBOOK KEEP" in payloads["playbook"]
