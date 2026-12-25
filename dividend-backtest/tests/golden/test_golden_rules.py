@@ -36,6 +36,7 @@ TARGET_FUNC_NAMES = {
     "cagr3_dict",
     "calc_effective_buyback",
     "classify_payout_trend",
+    "classify_return_type",
     "judge_screener_one",
     "build_rebalance_plan",
 }
