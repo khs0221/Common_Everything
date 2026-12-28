@@ -20,11 +20,11 @@ flowchart LR
     T2 --> TG
   end
 
-  subgraph COLAB["Google Colab 실전 & 연구 도구 (본 저장소 · 22종)"]
+  subgraph COLAB["Google Colab 실전 & 연구 도구 (본 저장소 · 23종)"]
     direction TB
     OP["① 실전 운용 5종 (01~05)<br/>현금흐름 · 위기테스트 · 우선주 · 연간스크리너 v2 · 정성AI감사"]
     BT["② 21.6년 KRX 검증 6종 (06~11)<br/>10년롤링 · 블라인드OOS · A+B+C · 그레이엄27 · 소형유동성 · B층출구"]
-    EX["③ 심층 분석 · 2차필터 · 절세 11종 (12~22)<br/>데이터공장 · IR PDF · 도미노 · 목표가편향 · 10년약속 · 첫삭감 · 생존게임 · 4계좌절세 · Even-If-Not · 말과행동"]
+    EX["③ 심층 분석 · 2차필터 · 절세 12종 (12~23)<br/>데이터공장 · IR PDF · 도미노 · 목표가편향 · 10년약속 · 첫삭감 · 생존게임 · 4계좌절세 · Even-If-Not · 말과행동 · 실질·미래렌즈"]
     OP <-->|"정성주의 CSV · 전략 기준선"| BT
     OP -->|"후보 CSV (04→21→22→05)"| EX
   end
@@ -71,7 +71,7 @@ flowchart LR
 
 ---
 
-## ③ 심층 분석 · 2차 필터 · 절세 도구 11종 (`12~22번`)
+## ③ 심층 분석 · 2차 필터 · 절세 도구 12종 (`12~23번`)
 
 | # | 노트북 | 핵심 기능 | API 키 | 권장 주기 | Colab 바로 열기 |
 |---|---|---|---|---|---|
@@ -86,6 +86,7 @@ flowchart LR
 | **20** | `notebooks/colab_asset_location_tax_optimizer.ipynb` | 초기 거치금+월 적립금+기간(`1/5/10/15/20년`)+A/B/C 비중 선택 → 50:20:30(A5·B2·C3) 기준 대조군 포함 Best 1·2·3 자동 처방 & 2026.7.1 연금 외국납부 0.55배 공제·매년 리밸런싱 로드맵 | 불필요 | 연 1회 · 연말정산 전 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_asset_location_tax_optimizer.ipynb) |
 | **21** | `notebooks/colab_even_if_not_screener.ipynb` | 「만약 ~하지 않아도(Even-If-Not)」 2차 필터 — 과거 중앙값+선행 이익 혼합 EPV · 업종별 WACC · `cycle_mismatch` · `04번` 환원율 폴백 · 뉴스 중복제거/문맥 필터 · 2×2 매트릭스 HTML | 불필요 | 분기 1회 · 신규 편입 전 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_even_if_not_screener.ipynb) |
 | **22** | `notebooks/colab_10y_promise_vs_action.ipynb` | **10년 기사·공시·IR 말과 행동 추적관찰** — 과거 기사 RSS 분할조회(구사명 별칭) ↔ 10년 공시 행동(배당·소각 vs 모회사/자회사 희석 vs 차질) ↔ 월봉 주가·MDD 추적 HTML | 불필요 *(선택 `DART`)* | 분기 1회 · 편입 검증 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_10y_promise_vs_action.ipynb) |
+| **23** | `notebooks/colab_real_future_lens.ipynb` | **실질 구매력 & 앞으로 10년 손님 지도 V1.1** — 5년 명목/실질 KRW(CPI 보정)/USD 환산 배당성장률 vs SCHD(명목·세전) · 특별배당 급등 주의 · 혼합 출처 경고 · 영토 구분 & 정성 3문항 4칸 매트릭스 HTML | 불필요 *(선택 `DART`)* | 분기 1회 · 신규 편입 전 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/khs0221/Common_Everything/blob/main/dividend-backtest/notebooks/colab_real_future_lens.ipynb) |
 
 ---
 
@@ -99,15 +100,15 @@ dividend-backtest/
 │   ├── HANDOFF.md                             # 공개 저장소 종합 정리 & 변경 이력
 │   └── analysis_report.md                     # 초기 1~3단계 전략 검증 · 데이터 진단 리포트
 ├── tools/
-│   └── check_notebooks.py                     # 22개 노트북 pyflakes 문법/미정의변수 + executionInfo/outputs/PII CI 게이트
+│   └── check_notebooks.py                     # 23개 노트북 pyflakes 문법/미정의변수 + executionInfo/outputs/PII CI 게이트
 ├── data/
 │   ├── kr_fundamentals_pit.jsonl.gz           # 공개 DART 시점고정 재무·배당 (참고용)
 │   ├── kr_treasury_10y_annual.csv             # 한국 국고채 10년물 연평균 금리 (ECOS)
 │   └── kospi_snapshots.json                   # KOSPI 스냅샷 (오프라인 폴백 참고용)
-└── notebooks/                                 # 총 22개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~22 심층확장)
+└── notebooks/                                 # 총 23개 Colab 노트북 (01~05 실전 · 06~11 21년검증 · 12~23 심층확장)
 ```
 
-- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 22개 노트북·테스트·문서의 구문 오류·미정의 변수(`pyflakes`)·`executionInfo`/출력 잔존·개인정보/API 키/Drive ID/역추적 링크 유출을 자동 차단합니다.
+- **자동 린트 & 프라이버시 CI (`.github/workflows/dividend-backtest-lint.yml`):** 모든 PR·푸시마다 `tools/check_notebooks.py`가 23개 노트북·테스트·문서의 구문 오류·미정의 변수(`pyflakes`)·`executionInfo`/출력 잔존·개인정보/API 키/Drive ID/역추적 링크 유출을 자동 차단합니다.
 
 ---
 
