@@ -418,11 +418,91 @@ def parse_corp_code_zip(zip_bytes: bytes) -> dict[str, str]:
     return mapping
 
 
-def fetch_corp_code_map(api_key: str, timeout: int = 60) -> dict[str, str]:
-    """OpenDART corpCode.xml ZIP을 메모리로 내려받아 매핑 테이블을 생성한다."""
+DART_MAX_ATTEMPTS = 3
+DART_RETRY_BACKOFF_SEC = 2.0
+
+
+def _mask_secret_in_text(text: str) -> str:
+    """에러 로그에서 OpenDART API 키(crtfc_key) 등 쿼리 비밀값이 노출되지 않도록 마스킹한다."""
+    return re.sub(r"(crtfc_key=)[^&\s'\"]+", r"\1***", str(text or ""))
+
+
+def _is_retryable_network_error(exc: BaseException) -> bool:
+    """타임아웃·연결 끊김 등 일시적 네트워크 오류 여부를 판별한다."""
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    req_exc = getattr(requests, "exceptions", None) if requests is not None else None
+    if req_exc is not None:
+        for attr in ("Timeout", "ConnectionError", "ChunkedEncodingError"):
+            cls = getattr(req_exc, attr, None)
+            if isinstance(cls, type) and issubclass(cls, BaseException) and isinstance(exc, cls):
+                return True
+    return type(exc).__name__ in ("ConnectTimeout", "ReadTimeout", "Timeout", "ConnectionError")
+
+
+def _dart_get_with_retry(
+    url: str,
+    params: dict[str, Any],
+    timeout: int = 30,
+    *,
+    max_attempts: int = DART_MAX_ATTEMPTS,
+    backoff_base: float = DART_RETRY_BACKOFF_SEC,
+    sleep_fn: Callable[[float], Any] = time.sleep,
+    label: str = "OpenDART",
+) -> Any:
+    """OpenDART GET 요청에 일시적 네트워크/5xx/429 오류 지수 백오프 재시도를 적용한다."""
     if requests is None:
         raise RuntimeError("requests 패키지가 설치되어 있지 않습니다.")
-    resp = requests.get(DART_CORP_CODE_URL, params={"crtfc_key": api_key}, timeout=timeout)
+
+    attempts = max(1, int(max_attempts))
+    for attempt in range(1, attempts + 1):
+        try:
+            resp = requests.get(url, params=params, timeout=timeout)
+            status_code = getattr(resp, "status_code", None)
+            if isinstance(status_code, int) and (status_code == 429 or 500 <= status_code < 600):
+                if attempt < attempts:
+                    delay = backoff_base * (2 ** (attempt - 1))
+                    print(
+                        f"[WARN] {label} HTTP {status_code} ({attempt}/{attempts - 1} 재시도, {delay:.1f}s 대기)",
+                        file=sys.stderr,
+                    )
+                    if delay > 0:
+                        sleep_fn(delay)
+                    continue
+            return resp
+        except Exception as exc:
+            if not _is_retryable_network_error(exc) or attempt >= attempts:
+                raise
+            delay = backoff_base * (2 ** (attempt - 1))
+            print(
+                f"[WARN] {label} 일시 오류 ({attempt}/{attempts - 1} 재시도, {delay:.1f}s 대기): "
+                f"{type(exc).__name__}: {_mask_secret_in_text(str(exc))}",
+                file=sys.stderr,
+            )
+            if delay > 0:
+                sleep_fn(delay)
+
+    raise RuntimeError(f"{label} 요청이 최대 재시도 횟수({attempts}회)를 초과했습니다.")
+
+
+def fetch_corp_code_map(
+    api_key: str,
+    timeout: int = 60,
+    *,
+    max_attempts: int = DART_MAX_ATTEMPTS,
+    backoff_base: float = DART_RETRY_BACKOFF_SEC,
+    sleep_fn: Callable[[float], Any] = time.sleep,
+) -> dict[str, str]:
+    """OpenDART corpCode.xml ZIP을 메모리로 내려받아 매핑 테이블을 생성한다."""
+    resp = _dart_get_with_retry(
+        DART_CORP_CODE_URL,
+        params={"crtfc_key": api_key},
+        timeout=timeout,
+        max_attempts=max_attempts,
+        backoff_base=backoff_base,
+        sleep_fn=sleep_fn,
+        label="OpenDART corpCode.xml",
+    )
     resp.raise_for_status()
     return parse_corp_code_zip(resp.content)
 
@@ -433,6 +513,10 @@ def fetch_dart_disclosures(
     bgn_de: str,
     end_de: str,
     timeout: int = 30,
+    *,
+    max_attempts: int = DART_MAX_ATTEMPTS,
+    backoff_base: float = DART_RETRY_BACKOFF_SEC,
+    sleep_fn: Callable[[float], Any] = time.sleep,
 ) -> list[dict[str, Any]]:
     """OpenDART list.json에서 특정 종목의 공시 목록을 페이지네이션으로 조회한다.
 
@@ -452,7 +536,15 @@ def fetch_dart_disclosures(
             "page_no": page_no,
             "page_count": 100,
         }
-        resp = requests.get(DART_LIST_URL, params=params, timeout=timeout)
+        resp = _dart_get_with_retry(
+            DART_LIST_URL,
+            params=params,
+            timeout=timeout,
+            max_attempts=max_attempts,
+            backoff_base=backoff_base,
+            sleep_fn=sleep_fn,
+            label=f"OpenDART list.json(corp_code={corp_code}, page={page_no})",
+        )
         resp.raise_for_status()
         payload = resp.json()
         status = str(payload.get("status", ""))
@@ -515,19 +607,27 @@ def extract_text_from_document_zip(zip_bytes: bytes, max_chars: int = MAX_DOC_CH
 
 
 def fetch_dart_document_text(api_key: str, rcept_no: str, timeout: int = 30) -> str:
-    """공시 원문 ZIP을 메모리에서 읽어 텍스트만 추출한다. 실패 시 빈 문자열 반환."""
+    """공시 원문 ZIP을 메모리에서 읽어 텍스트만 추출한다. 실패 시 경고 로그 후 빈 문자열 반환."""
     if requests is None or not api_key or not rcept_no:
         return ""
     try:
-        resp = requests.get(
+        resp = _dart_get_with_retry(
             DART_DOCUMENT_URL,
             params={"crtfc_key": api_key, "rcept_no": rcept_no},
             timeout=timeout,
+            max_attempts=2,
+            backoff_base=1.0,
+            label=f"OpenDART document.xml(rcept_no={rcept_no})",
         )
         if resp.status_code != 200 or not resp.content.startswith(b"PK"):
             return ""
         return extract_text_from_document_zip(resp.content)
-    except Exception:
+    except Exception as exc:
+        print(
+            f"[WARN] DART 공시 원문 조회 실패 (rcept_no={rcept_no}): "
+            f"{type(exc).__name__}: {_mask_secret_in_text(str(exc))}",
+            file=sys.stderr,
+        )
         return ""
 
 
@@ -1255,6 +1355,7 @@ def collect_from_dart(
     lookback_days: int = LOOKBACK_DAYS,
     sleep_sec: float = 0.0,
     breaker: GeminiCircuitBreaker | None = None,
+    stats: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """OpenDART API에서 최근 lookback_days일 공시를 수집·필터링·요약한다."""
     now_kst = datetime.now(KST)
@@ -1265,6 +1366,11 @@ def collect_from_dart(
     new_items: list[dict[str, Any]] = []
     seen_ids = set(existing_ids)
 
+    stocks_total = len(watchlist)
+    stocks_ok = 0
+    stocks_failed = 0
+    rows_scanned = 0
+
     for stock in watchlist:
         stock_name = stock["name"]
         stock_code = stock["stock_code"]
@@ -1272,9 +1378,23 @@ def collect_from_dart(
         corp_code = corp_map.get(dart_code)
         if not corp_code:
             print(f"[WARN] corp_code 매핑 실패: {stock_name} ({dart_code})", file=sys.stderr)
+            stocks_failed += 1
             continue
 
-        rows = fetch_dart_disclosures(api_key, corp_code, bgn_de=bgn_de, end_de=end_de)
+        try:
+            rows = fetch_dart_disclosures(api_key, corp_code, bgn_de=bgn_de, end_de=end_de)
+        except Exception as exc:
+            print(
+                f"[WARN] DART 공시 조회 실패 ({stock_name} / {corp_code}): "
+                f"{type(exc).__name__}: {_mask_secret_in_text(str(exc))}",
+                file=sys.stderr,
+            )
+            stocks_failed += 1
+            continue
+
+        stocks_ok += 1
+        rows_scanned += len(rows)
+
         for row in rows:
             rcept_no = str(row.get("rcept_no") or "").strip()
             report_nm = str(row.get("report_nm") or "").strip()
@@ -1310,6 +1430,22 @@ def collect_from_dart(
             )
             if sleep_sec > 0:
                 time.sleep(sleep_sec)
+
+    if stats is not None:
+        stats.update(
+            {
+                "stocks_total": stocks_total,
+                "stocks_ok": stocks_ok,
+                "stocks_failed": stocks_failed,
+                "rows_scanned": rows_scanned,
+                "items_added": len(new_items),
+            }
+        )
+
+    if stocks_total > 0 and stocks_ok == 0:
+        raise RuntimeError(
+            f"OpenDART 전체 종목({stocks_total}종목) 공시 조회에 실패했습니다."
+        )
 
     return new_items
 
@@ -1615,20 +1751,27 @@ REPORT_LOOKBACK_DAYS = 180
 MAX_REPORTS_PER_STOCK = 5
 
 
-def _http_get_json(url: str, timeout: int = 15) -> dict[str, Any] | None:
+def _http_get_json(url: str, timeout: int = 15, *, label: str = "") -> dict[str, Any] | None:
     headers = {"User-Agent": "Mozilla/5.0 (CommonEverything-Research/1.0)"}
+    target = label or url
     try:
         if requests is not None:
             resp = requests.get(url, headers=headers, timeout=timeout)
             if resp.status_code != 200:
+                print(f"[WARN] HTTP {resp.status_code} 응답 ({target})", file=sys.stderr)
                 return None
             return resp.json()
         req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             if r.status != 200:
+                print(f"[WARN] HTTP {r.status} 응답 ({target})", file=sys.stderr)
                 return None
             return json.loads(r.read().decode("utf-8", errors="ignore"))
-    except Exception:
+    except Exception as exc:
+        print(
+            f"[WARN] HTTP JSON 요청 실패 ({target}): {type(exc).__name__}: {_mask_secret_in_text(str(exc))}",
+            file=sys.stderr,
+        )
         return None
 
 
@@ -1740,23 +1883,37 @@ def collect_analyst_reports(
     lookback_days: int = REPORT_LOOKBACK_DAYS,
     max_per_stock: int = MAX_REPORTS_PER_STOCK,
     sleep_sec: float = 0.15,
+    stats: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """관심종목별 공개 증권사 애널리스트 리포트(목표주가·투자의견·핵심요약·원문 링크)를 수집한다."""
     cutoff = (datetime.now(KST) - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
     new_items: list[dict[str, Any]] = []
     seen_ids = set(existing_ids)
 
+    stocks_total = len(watchlist)
+    stocks_ok = 0
+    stocks_failed = 0
+    reports_scanned = 0
+
     for stock in watchlist:
         stock_name = stock["name"]
         stock_code = stock["stock_code"]
         query_code = stock.get("dart_stock_code") or stock_code
 
-        integ = _http_get_json(NAVER_INTEGRATION_URL.format(stock_code=query_code))
+        integ = _http_get_json(
+            NAVER_INTEGRATION_URL.format(stock_code=query_code),
+            label=f"Naver integration ({stock_name}/{query_code})",
+        )
         if not integ or not isinstance(integ.get("researches"), list):
+            stocks_failed += 1
             continue
 
+        stocks_ok += 1
+        researches = integ["researches"]
+        reports_scanned += len(researches)
+
         picked_for_stock = 0
-        for row in integ["researches"]:
+        for row in researches:
             if picked_for_stock >= max_per_stock:
                 break
             rid = str(row.get("id") or "").strip()
@@ -1769,7 +1926,10 @@ def collect_analyst_reports(
                 picked_for_stock += 1
                 continue
 
-            detail = _http_get_json(NAVER_RESEARCH_DETAIL_URL.format(research_id=rid))
+            detail = _http_get_json(
+                NAVER_RESEARCH_DETAIL_URL.format(research_id=rid),
+                label=f"Naver research detail ({stock_name}/RPT-{rid})",
+            )
             item = format_analyst_report_item(stock_name, stock_code, detail or row)
             if item:
                 seen_ids.add(rcept_no)
@@ -1777,6 +1937,17 @@ def collect_analyst_reports(
                 picked_for_stock += 1
             if sleep_sec > 0:
                 time.sleep(sleep_sec)
+
+    if stats is not None:
+        stats.update(
+            {
+                "stocks_total": stocks_total,
+                "stocks_ok": stocks_ok,
+                "stocks_failed": stocks_failed,
+                "reports_scanned": reports_scanned,
+                "items_added": len(new_items),
+            }
+        )
 
     return new_items
 
@@ -1901,6 +2072,8 @@ def main(argv: list[str] | None = None) -> int:
 
     new_items: list[dict[str, Any]] = []
     breaker = GeminiCircuitBreaker()
+    dart_stats: dict[str, int] = {}
+    naver_stats: dict[str, int] = {}
 
     try:
         if args.bundle is not None:
@@ -1933,6 +2106,7 @@ def main(argv: list[str] | None = None) -> int:
                     lookback_days=LOOKBACK_DAYS,
                     sleep_sec=args.sleep,
                     breaker=breaker,
+                    stats=dart_stats,
                 )
             )
     except GeminiCircuitOpenError as exc:
@@ -1949,8 +2123,23 @@ def main(argv: list[str] | None = None) -> int:
             existing_ids=current_ids,
             lookback_days=REPORT_LOOKBACK_DAYS,
             max_per_stock=MAX_REPORTS_PER_STOCK,
+            stats=naver_stats,
         )
         new_items.extend(report_items)
+
+    stats_parts: list[str] = []
+    if dart_stats:
+        stats_parts.append(
+            f"DART 종목 {dart_stats['stocks_ok']}/{dart_stats['stocks_total']} 성공"
+            f" (스캔 {dart_stats['rows_scanned']}건 · 신규 {dart_stats['items_added']}건 · 실패 {dart_stats['stocks_failed']}건)"
+        )
+    if naver_stats:
+        stats_parts.append(
+            f"Naver 종목 {naver_stats['stocks_ok']}/{naver_stats['stocks_total']} 성공"
+            f" (스캔 {naver_stats['reports_scanned']}건 · 신규 {naver_stats['items_added']}건 · 실패 {naver_stats['stocks_failed']}건)"
+        )
+    if stats_parts:
+        print(f"[STATS] {' | '.join(stats_parts)}")
 
     merged_items, added_count = merge_and_trim_items(existing_items, new_items, max_items=MAX_ITEMS)
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -821,8 +822,133 @@ class TestPipeline(unittest.TestCase):
         res_val = cs.summarize_rule_based(val_title, body_text=val_body)
         self.assertNotEqual(res_val["sentiment"], "호재")
 
+    def test_dart_corp_code_retry_recovers_and_masks_secret(self) -> None:
+        xml_body = (
+            "<result><list><corp_code>00126380</corp_code>"
+            "<corp_name>삼성전자</corp_name><stock_code>005930</stock_code></list></result>"
+        )
+        zip_bytes = _make_zip_bytes({"CORPCODE.xml": xml_body})
+
+        resp_503 = mock.MagicMock()
+        resp_503.status_code = 503
+
+        resp_ok = mock.MagicMock()
+        resp_ok.status_code = 200
+        resp_ok.content = zip_bytes
+        resp_ok.raise_for_status.return_value = None
+
+        fake_requests = mock.MagicMock()
+        fake_requests.get.side_effect = [
+            TimeoutError("Connection timed out for /api/corpCode.xml?crtfc_key=MY_SECRET_DART_KEY_999"),
+            resp_503,
+            resp_ok,
+        ]
+        sleeps: list[float] = []
+        stderr_buf = io.StringIO()
+
+        with mock.patch.object(cs, "requests", fake_requests), mock.patch.object(sys, "stderr", stderr_buf):
+            mapping = cs.fetch_corp_code_map(
+                "MY_SECRET_DART_KEY_999",
+                max_attempts=3,
+                backoff_base=2.0,
+                sleep_fn=sleeps.append,
+            )
+
+        self.assertEqual(mapping, {"005930": "00126380"})
+        self.assertEqual(fake_requests.get.call_count, 3)
+        self.assertEqual(sleeps, [2.0, 4.0])
+        err_text = stderr_buf.getvalue()
+        self.assertIn("crtfc_key=***", err_text)
+        self.assertNotIn("MY_SECRET_DART_KEY_999", err_text)
+        self.assertIn("HTTP 503", err_text)
+
+    def test_collect_from_dart_isolates_single_failure_and_guards_all_failed(self) -> None:
+        watchlist = [
+            {"name": "종목A", "stock_code": "111111", "dart_stock_code": "111111", "sector": "비금융/일반"},
+            {"name": "종목B", "stock_code": "222222", "dart_stock_code": "222222", "sector": "금융/은행"},
+        ]
+        corp_map = {"111111": "00000001", "222222": "00000002"}
+
+        # Case 1: 1 stock fails, 1 succeeds -> returns item from succeeding stock and records stats
+        stats_partial: dict[str, int] = {}
+        with (
+            mock.patch.object(cs, "fetch_corp_code_map", return_value=corp_map),
+            mock.patch.object(
+                cs,
+                "fetch_dart_disclosures",
+                side_effect=[
+                    TimeoutError("connect timeout"),
+                    [{"rcept_no": "20261220000101", "report_nm": "현금ㆍ현물배당 결정", "rcept_dt": "20261220"}],
+                ],
+            ),
+            mock.patch.object(cs, "fetch_dart_document_text", return_value="1주당 배당금 1,000원"),
+            mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False),
+        ):
+            items = cs.collect_from_dart("dummy-key", watchlist, set(), stats=stats_partial)
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["stock_code"], "222222")
+        self.assertEqual(
+            stats_partial,
+            {"stocks_total": 2, "stocks_ok": 1, "stocks_failed": 1, "rows_scanned": 1, "items_added": 1},
+        )
+
+        # Case 2: All stocks fail -> raises RuntimeError instead of silently reporting no changes
+        stats_all_fail: dict[str, int] = {}
+        with (
+            mock.patch.object(cs, "fetch_corp_code_map", return_value=corp_map),
+            mock.patch.object(cs, "fetch_dart_disclosures", side_effect=TimeoutError("connect timeout")),
+        ):
+            with self.assertRaises(RuntimeError):
+                cs.collect_from_dart("dummy-key", watchlist, set(), stats=stats_all_fail)
+
+        self.assertEqual(stats_all_fail["stocks_ok"], 0)
+        self.assertEqual(stats_all_fail["stocks_failed"], 2)
+
+    def test_http_get_json_logs_warning_and_naver_stats_tracked(self) -> None:
+        resp_503 = mock.MagicMock()
+        resp_503.status_code = 503
+        fake_requests = mock.MagicMock()
+        fake_requests.get.side_effect = [resp_503, TimeoutError("naver timed out")]
+        stderr_buf = io.StringIO()
+
+        with mock.patch.object(cs, "requests", fake_requests), mock.patch.object(sys, "stderr", stderr_buf):
+            self.assertIsNone(cs._http_get_json("https://example.test/a", label="Naver A"))
+            self.assertIsNone(cs._http_get_json("https://example.test/b", label="Naver B"))
+
+        err_text = stderr_buf.getvalue()
+        self.assertIn("[WARN] HTTP 503 응답 (Naver A)", err_text)
+        self.assertIn("[WARN] HTTP JSON 요청 실패 (Naver B)", err_text)
+
+        watchlist = [
+            {"name": "종목A", "stock_code": "111111", "dart_stock_code": "111111", "sector": "비금융/일반"},
+            {"name": "종목B", "stock_code": "222222", "dart_stock_code": "222222", "sector": "금융/은행"},
+        ]
+        naver_stats: dict[str, int] = {}
+        with mock.patch.object(
+            cs,
+            "_http_get_json",
+            side_effect=[
+                None,
+                {"researches": [{"id": "99999", "wdt": "20261220", "tit": "기존 리포트"}]},
+            ],
+        ):
+            items = cs.collect_analyst_reports(
+                watchlist=watchlist,
+                existing_ids={"RPT-99999"},
+                sleep_sec=0,
+                stats=naver_stats,
+            )
+
+        self.assertEqual(items, [])
+        self.assertEqual(
+            naver_stats,
+            {"stocks_total": 2, "stocks_ok": 1, "stocks_failed": 1, "reports_scanned": 1, "items_added": 0},
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 
 
